@@ -533,6 +533,15 @@ func (p *Property) Bool() bool {
 	return strings.EqualFold(p.Value(), "TRUE")
 }
 
+// Int returns the integer value of an INTEGER property (or 0 if unparseable).
+func (p *Property) Int() int {
+	if p == nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(strings.TrimSpace(p.Value()))
+	return n
+}
+
 // SetBool sets the boolean value of a BOOLEAN property.
 func (p *Property) SetBool(v bool) {
 	p.hasValue = true

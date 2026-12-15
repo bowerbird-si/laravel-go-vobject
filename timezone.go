@@ -107,8 +107,13 @@ func findFromTimezoneIdentifier(tzid string) *time.Location {
 			if m[1] == "-" {
 				offset = -offset
 			}
-			return time.FixedZone(tzid, offset)
+			// Match PHP's DateTimeZone("GMT+0200")->getName() == "+02:00".
+			zoneName := fmt.Sprintf("%s%s:%s", m[1], m[2], m[3])
+			return time.FixedZone(zoneName, offset)
 		}
+		return nil
+	}
+	if _, isWorkaround := phpWorkaroundTimezones[tzid]; isWorkaround {
 		return nil
 	}
 	if loc := loadSafeLocation(tzid); loc != nil {

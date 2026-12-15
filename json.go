@@ -33,17 +33,93 @@ func ReadJSON(r io.Reader, opts ...Option) (*Component, error) {
 	if err := checkJSONDepth(raw, cfg.limits.MaxJSONDepth); err != nil {
 		return nil, err
 	}
-	var top []any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	if err := dec.Decode(&top); err != nil {
+	val, err := decodeOrderedJSON(dec)
+	if err != nil {
 		return nil, fmt.Errorf("%w: invalid JSON: %v", ErrParse, err)
 	}
-	if len(top) < 2 {
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("%w: invalid JSON: unexpected trailing data", ErrParse)
+	}
+	top, ok := val.([]any)
+	if !ok || len(top) < 2 {
 		return nil, fmt.Errorf("%w: The root component must either be a vcalendar, or a vcard", ErrParse)
 	}
 	p := &jsonParser{cfg: cfg}
 	return p.parseDocument(top)
+}
+
+type orderedJSONObject struct {
+	keys   []string
+	values map[string]any
+}
+
+func decodeOrderedJSON(dec *json.Decoder) (any, error) {
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	return decodeOrderedJSONToken(dec, tok)
+}
+
+func decodeOrderedJSONToken(dec *json.Decoder, tok json.Token) (any, error) {
+	d, isDelim := tok.(json.Delim)
+	if !isDelim {
+		return tok, nil
+	}
+	switch d {
+	case '[':
+		var arr []any
+		for dec.More() {
+			v, err := decodeOrderedJSON(dec)
+			if err != nil {
+				return nil, err
+			}
+			arr = append(arr, v)
+		}
+		end, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		if end != json.Delim(']') {
+			return nil, fmt.Errorf("expected ']'")
+		}
+		if arr == nil {
+			arr = []any{}
+		}
+		return arr, nil
+	case '{':
+		obj := &orderedJSONObject{values: make(map[string]any)}
+		for dec.More() {
+			kTok, err := dec.Token()
+			if err != nil {
+				return nil, err
+			}
+			k, ok := kTok.(string)
+			if !ok {
+				return nil, fmt.Errorf("expected string key")
+			}
+			v, err := decodeOrderedJSON(dec)
+			if err != nil {
+				return nil, err
+			}
+			if _, exists := obj.values[k]; !exists {
+				obj.keys = append(obj.keys, k)
+			}
+			obj.values[k] = v
+		}
+		end, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		if end != json.Delim('}') {
+			return nil, fmt.Errorf("expected '}'")
+		}
+		return obj, nil
+	default:
+		return nil, fmt.Errorf("unexpected delimiter %q", d)
+	}
 }
 
 // ReadJSONString parses a jCal or jCard document from string s.
@@ -203,7 +279,7 @@ func (p *jsonParser) parseProperty(jProp []any) (*Property, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: property name must be a string", ErrParse)
 	}
-	rawParams, ok := jProp[1].(map[string]any)
+	rawParams, ok := jProp[1].(*orderedJSONObject)
 	if !ok {
 		return nil, fmt.Errorf("%w: property parameters must be an object", ErrParse)
 	}
@@ -221,12 +297,17 @@ func (p *jsonParser) parseProperty(jProp []any) (*Property, error) {
 	fullPropName := basePropName
 	valueType := strings.ToUpper(rawType)
 
-	if len(rawParams) > p.cfg.limits.MaxParametersPerProperty {
+	if len(rawParams.keys) > p.cfg.limits.MaxParametersPerProperty {
 		return nil, fmt.Errorf("%w: property %s exceeds MaxParametersPerProperty (%d)", ErrLimitExceeded, basePropName, p.cfg.limits.MaxParametersPerProperty)
 	}
 
-	params := make(map[string][]string, len(rawParams))
-	for pk, pv := range rawParams {
+	type orderedParam struct {
+		name string
+		vals []string
+	}
+	orderedParams := make([]orderedParam, 0, len(rawParams.keys))
+	for _, pk := range rawParams.keys {
+		pv := rawParams.values[pk]
 		if strings.EqualFold(pk, "group") {
 			if gs, ok := pv.(string); ok && gs != "" {
 				fullPropName = gs + "." + basePropName
@@ -237,10 +318,16 @@ func (p *jsonParser) parseProperty(jProp []any) (*Property, error) {
 		if err != nil {
 			return nil, err
 		}
-		params[strings.ToUpper(pk)] = vals
+		orderedParams = append(orderedParams, orderedParam{
+			name: strings.ToUpper(pk),
+			vals: vals,
+		})
 	}
 
-	prop := p.root.CreateProperty(fullPropName, "", params, valueType)
+	prop := p.root.CreateProperty(fullPropName, "", nil, valueType)
+	for _, op := range orderedParams {
+		prop.SetParam(op.name, op.vals...)
+	}
 	if err := prop.setJSONValues(jProp[3:]); err != nil {
 		return nil, err
 	}
@@ -415,26 +502,32 @@ func (p *Property) setJSONValues(values []any) error {
 		return nil
 
 	case kindICalRecur:
-		obj, ok := values[0].(map[string]any)
-		if !ok {
-			return p.SetRawMimeDirValue(jsonScalarToString(values[0]))
-		}
-		keys := make([]string, 0, len(obj))
-		for k := range obj {
-			keys = append(keys, k)
-		}
-		// deterministic order
-		for i := 1; i < len(keys); i++ {
-			for j := i; j > 0 && keys[j] < keys[j-1]; j-- {
-				keys[j], keys[j-1] = keys[j-1], keys[j]
+		var keys []string
+		var objMap map[string]any
+		switch ov := values[0].(type) {
+		case *orderedJSONObject:
+			keys = ov.keys
+			objMap = ov.values
+		case map[string]any:
+			objMap = ov
+			keys = make([]string, 0, len(ov))
+			for k := range ov {
+				keys = append(keys, k)
 			}
+			for i := 1; i < len(keys); i++ {
+				for j := i; j > 0 && keys[j] < keys[j-1]; j-- {
+					keys[j], keys[j-1] = keys[j-1], keys[j]
+				}
+			}
+		default:
+			return p.SetRawMimeDirValue(jsonScalarToString(values[0]))
 		}
 		order := make([]string, 0, len(keys))
 		rec := make(map[string][]string, len(keys))
 		for _, k := range keys {
 			ku := strings.ToUpper(k)
 			order = append(order, ku)
-			v := obj[k]
+			v := objMap[k]
 			switch tv := v.(type) {
 			case []any:
 				arr := make([]string, len(tv))

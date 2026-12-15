@@ -131,14 +131,12 @@ func (g *BirthdayCalendarGenerator) Result() (*VCalendar, error) {
 		ev.AddProperty("RRULE", "FREQ=YEARLY")
 		ev.AddProperty("TRANSP", "TRANSPARENT")
 
-		params := map[string][]string{
-			"X-SABRE-VCARD-UID": {card.GetString("UID")},
-			"X-SABRE-VCARD-FN":  {fnProp.Value()},
-		}
+		bdayEvProp := ev.AddProperty("X-SABRE-BDAY", "BDAY")
+		bdayEvProp.SetParam("X-SABRE-VCARD-UID", card.GetString("UID"))
+		bdayEvProp.SetParam("X-SABRE-VCARD-FN", fnProp.Value())
 		if unknownYear {
-			params["X-SABRE-OMIT-YEAR"] = []string{strconv.Itoa(DefaultBirthdayYear)}
+			bdayEvProp.SetParam("X-SABRE-OMIT-YEAR", strconv.Itoa(DefaultBirthdayYear))
 		}
-		ev.AddProperty("X-SABRE-BDAY", "BDAY", params)
 	}
 	return cal, nil
 }

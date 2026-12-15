@@ -188,11 +188,11 @@ func (b *ITipBroker) ProcessMessageReply(msg *ITipMessage, existing *VCalendar) 
 			}
 		}
 		if !foundAttendee {
-			params := map[string][]string{"PARTSTAT": {partstat}}
+			att := ev.AddProperty("ATTENDEE", msg.Sender)
+			att.SetParam("PARTSTAT", partstat)
 			if msg.SenderName != "" {
-				params["CN"] = []string{msg.SenderName}
+				att.SetParam("CN", msg.SenderName)
 			}
-			ev.AddProperty("ATTENDEE", msg.Sender, params)
 		}
 		delete(instances, recurID)
 	}
@@ -243,11 +243,11 @@ func (b *ITipBroker) ProcessMessageReply(msg *ITipMessage, existing *VCalendar) 
 			}
 		}
 		if !foundAttendee {
-			params := map[string][]string{"PARTSTAT": {partstat}}
+			att := matchedObj.AddProperty("ATTENDEE", msg.Sender)
+			att.SetParam("PARTSTAT", partstat)
 			if msg.SenderName != "" {
-				params["CN"] = []string{msg.SenderName}
+				att.SetParam("CN", msg.SenderName)
 			}
-			matchedObj.AddProperty("ATTENDEE", msg.Sender, params)
 		}
 		existing.Add(matchedObj)
 	}
@@ -450,8 +450,8 @@ func (b *ITipBroker) parseEventForOrganizer(cal *VCalendar, info, oldInfo *itipE
 			icalMsg.SetProperty("METHOD", "CANCEL")
 			ev := icalMsg.AddComponent("VEVENT", WithoutDefaults())
 			ev.AddProperty("UID", info.uid)
-			ev.AddProperty("SEQUENCE", strconv.Itoa(info.sequence))
 			ev.AddProperty("DTSTAMP", cal.nowUTC().Format("20060102T150405Z"))
+			ev.AddProperty("SEQUENCE", strconv.Itoa(info.sequence))
 			if first := cal.GetComponent("VEVENT"); first != nil {
 				if sum := first.GetProperty("SUMMARY"); sum != nil {
 					ev.Add(sum.Clone())
@@ -648,6 +648,7 @@ func (b *ITipBroker) parseEventForAttendee(cal *VCalendar, info, oldInfo *itipEv
 		}
 		ev := icalMsg.AddComponent("VEVENT", WithoutDefaults())
 		ev.AddProperty("UID", info.uid)
+		ev.AddProperty("DTSTAMP", cal.nowUTC().Format("20060102T150405Z"))
 		ev.AddProperty("SEQUENCE", strconv.Itoa(info.sequence))
 
 		if srcEv, ok := info.instances[id]; ok {
@@ -698,11 +699,11 @@ func (b *ITipBroker) parseEventForAttendee(cal *VCalendar, info, oldInfo *itipEv
 		}
 		ev.AddProperty("ORGANIZER", info.organizer, orgParams)
 
-		attParams := map[string][]string{"PARTSTAT": {st.newStatus}}
+		attProp := ev.AddProperty("ATTENDEE", attendeeHref)
+		attProp.SetParam("PARTSTAT", st.newStatus)
 		if attName != "" {
-			attParams["CN"] = []string{attName}
+			attProp.SetParam("CN", attName)
 		}
-		ev.AddProperty("ATTENDEE", attendeeHref, attParams)
 		added++
 	}
 

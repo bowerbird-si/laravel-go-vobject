@@ -545,3 +545,38 @@ var msExchangeCDOTimezones = map[int]string{
 	75: "Asia/Taipei",
 	76: "Australia/Sydney",
 }
+
+// phpWorkaroundTimezones lists legacy timezone names from sabre/vobject's
+// timezonedata/php-workaround.php. PHP's DateTimeZone::listIdentifiers() does
+// not return these, so sabre/vobject resolves them through timezoneMap rather
+// than loading the legacy identifier directly.
+var phpWorkaroundTimezones = map[string]struct{}{
+	"CST6CDT":   {},
+	"Cuba":      {},
+	"Egypt":     {},
+	"Eire":      {},
+	"EST5EDT":   {},
+	"Factory":   {},
+	"GB-Eire":   {},
+	"GMT0":      {},
+	"Greenwich": {},
+	"Hongkong":  {},
+	"Iceland":   {},
+	"Iran":      {},
+	"Israel":    {},
+	"Jamaica":   {},
+	"Japan":     {},
+	"Kwajalein": {},
+	"Libya":     {},
+	"MST7MDT":   {},
+	"Navajo":    {},
+	"NZ-CHAT":   {},
+	"Poland":    {},
+	"Portugal":  {},
+	"PST8PDT":   {},
+	"Singapore": {},
+	"Turkey":    {},
+	"Universal": {},
+	"W-SU":      {},
+	"Zulu":      {},
+}

@@ -315,18 +315,19 @@ func (p *xmlDocParser) parseProperties(parent *Component, elements []*xmlNode, g
 				}
 				switch valueType {
 				case "recur":
-					obj := make(map[string]any)
+					obj := &orderedJSONObject{values: make(map[string]any)}
 					for _, rc := range valueChildren[0].children {
 						k := strings.ToLower(rc.name.Local)
 						v := rc.text.String()
-						if existing, ok := obj[k]; ok {
+						if existing, ok := obj.values[k]; ok {
 							if arr, isArr := existing.([]any); isArr {
-								obj[k] = append(arr, v)
+								obj.values[k] = append(arr, v)
 							} else {
-								obj[k] = []any{existing, v}
+								obj.values[k] = []any{existing, v}
 							}
 						} else {
-							obj[k] = v
+							obj.keys = append(obj.keys, k)
+							obj.values[k] = v
 						}
 					}
 					jsonVals = []any{obj}

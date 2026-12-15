@@ -1,7 +1,7 @@
 # Conformance
 
 PHP is the oracle. The pinned PHP project in `php/` runs every case in `cases/` through
-sabre/vobject and writes the results to `fixtures/`. The Go tests compare the package's
+sabre/vobject and writes the results to `fixtures/`. The Rust tests compare the package's
 output with those fixtures.
 
 ```text
