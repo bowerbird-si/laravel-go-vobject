@@ -15,7 +15,7 @@ func Example() {
 		"VERSION:2.0",
 		"PRODID:-//Example//Calendar//EN",
 		"BEGIN:VEVENT",
-		"UID:standup@example.test",
+		"UID:standup-001",
 		"DTSTAMP:20260101T080000Z",
 		"DTSTART:20260105T090000Z",
 		"DTEND:20260105T093000Z",

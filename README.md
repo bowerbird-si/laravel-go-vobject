@@ -22,14 +22,45 @@ package vobject_test
 
 import (
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/bowerbird-si/laravel-go-vobject"
 )
 
 // The quick start: the README shows this example, and CI runs it.
 func Example() {
-	fmt.Println(vobject.Version != "")
-	// Output: true
+	ics := strings.Join([]string{
+		"BEGIN:VCALENDAR",
+		"VERSION:2.0",
+		"PRODID:-//Example//Calendar//EN",
+		"BEGIN:VEVENT",
+		"UID:standup-001",
+		"DTSTAMP:20260101T080000Z",
+		"DTSTART:20260105T090000Z",
+		"DTEND:20260105T093000Z",
+		"RRULE:FREQ=DAILY;COUNT=3",
+		"SUMMARY:Morning Standup",
+		"END:VEVENT",
+		"END:VCALENDAR",
+	}, "\r\n") + "\r\n"
+
+	cal, err := vobject.ReadVCalendar(strings.NewReader(ics))
+	if err != nil {
+		panic(err)
+	}
+
+	expanded, err := cal.Expand(
+		time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC),
+		time.UTC,
+	)
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Println(len(expanded.SelectComponents("VEVENT")))
+	// Output: 3
 }
 ```
 
@@ -51,7 +82,11 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 
 ## Differences from PHP
 
-None yet. Every deliberate difference is listed here, with its reason.
+- **No CLI binary (`cli.vobject`):** Ships Go library packages (`vobject` and `laravelvobject`) rather than a `vobject` CLI executable; all validate, repair, convert, and format operations are exposed through the library API.
+- **No PHPUnit trait (`testing.phpunit_assertions`):** `PHPUnitAssertions` is PHPUnit-specific; Go tests compare serialized output or parsed structures using standard `testing` assertions.
+- **Typed methods instead of PHP magic access (`node.php_magic_access`):** `__get`/`__set`/`__isset`/`__unset`, `ArrayAccess`, `ElementList`, and manual `Node::destroy()` are replaced by explicit typed methods (`Get`, `GetProperty`, `Select`, `SetProperty`, `Remove`, `Param`, `SetParam`) and Go garbage collection.
+- **Per-call `Limits` instead of mutable global `Settings` (`settings.global_state`):** Static globals (`Settings::$minDate`, `$maxDate`, `$maxRecurrences`, and global `TimeZoneUtil` registration) are replaced by explicit per-call `Option` values so concurrent callers remain isolated.
+- **Default resource bounds and strict XML:** Parsers and recurrence iterators enforce `DefaultLimits()`, and `ReadXML` rejects `<!DOCTYPE` and `<!ENTITY` directives to protect against untrusted calendar and contact input.
 
 ## Installation and configuration
 
@@ -66,7 +101,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-vobject/blob/main/doc
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-29 tests · 0 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
+30 tests · 0 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
@@ -84,7 +119,7 @@ sure, open an issue first.
 
 ## Credits
 
-Based on [sabre/vobject](https://github.com/sabre-io/vobject). Its licence notice is in [NOTICE](NOTICE).
+Based on [sabre/vobject](https://github.com/sabre-io/vobject) 5.0.0 and [sabre/xml](https://github.com/sabre-io/xml) (BSD-3-Clause), with Windows timezone mappings from [Unicode CLDR](https://github.com/unicode-org/cldr) (`windowsZones.xml`, Unicode-DFS-2016). All third-party notices are preserved in [NOTICE](NOTICE) and [LICENSES/](LICENSES/).
 
 ## Status and licence
 

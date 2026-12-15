@@ -1,0 +1,84 @@
+tagline = "Go port of sabre/vobject: parse, validate, repair, convert, and serialize iCalendar and vCard documents."
+lead = "Parses and serializes RFC 5545 iCalendar (.ics), RFC 6350/2426 vCard (.vcf), jCal/jCard (JSON), and xCal/xCard (XML) documents with validation, automatic repair, vCard 2.1/3.0/4.0 conversion, recurrence expansion, free-busy generation, and iTIP scheduling. Ships a stdlib-only core package with bounded resource limits plus a Laravel for Go adapter."
+install = "go get github.com/bowerbird-si/laravel-go-vobject"
+
+[[feature]]
+title = "iCalendar, vCard, jCal/jCard, and xCal/xCard"
+text = "Round-trip MIME Dir (.ics/.vcf), JSON (RFC 7265/7095), and XML (RFC 6321/6351) with 75-octet UTF-8 folding, groups, and RFC 6868 parameters."
+
+[[feature]]
+title = "Validation, repair, and vCard conversion"
+text = "Validate against RFC 5545, RFC 6350, CalDAV, and CardDAV profiles with automatic repair and full vCard 2.1, 3.0, and 4.0 conversion."
+
+[[feature]]
+title = "Recurrence expansion and timezones"
+text = "Expand RRULE, RDATE, EXDATE, and RECURRENCE-ID overrides across IANA, CLDR Windows, Lotus, and Exchange timezone identifiers."
+
+[[feature]]
+title = "Free-busy, splitters, birthdays, and iTIP"
+text = "Generate VFREEBUSY reports with VAVAILABILITY priorities, split multi-object streams, build birthday calendars, and broker iTIP messages."
+
+[[feature]]
+title = "Hardened for untrusted input"
+text = "Enforces configurable Limits on bytes, lines, nesting, counts, and recurrence steps, rejects XML DTD/ENTITY directives, and ships 5 fuzz targets."
+
+[[feature]]
+title = "Stdlib-only core plus Laravel adapter"
+text = "Use the dependency-free root vobject package anywhere, or install laravelvobject.New() for upload validation rules and safe download responses."
+
+[[example]]
+title = "Parse and expand a recurring calendar"
+text = "Expand an RFC 5545 RRULE within a bounded time range using the stdlib-only root package."
+lang = "go"
+code = '''
+cal, err := vobject.ReadVCalendar(strings.NewReader(ics))
+if err != nil {
+	return err
+}
+
+expanded, err := cal.Expand(
+	time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+	time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC),
+	time.UTC,
+)
+if err != nil {
+	return err
+}
+fmt.Println(len(expanded.SelectComponents("VEVENT")))
+'''
+
+[[example]]
+title = "Repair and convert a vCard to vCard 4.0"
+text = "Repair missing FN or UID fields and upgrade a vCard 3.0 contact to RFC 6350 vCard 4.0."
+lang = "go"
+code = '''
+card, err := vobject.ReadVCard(strings.NewReader(vcf))
+if err != nil {
+	return err
+}
+
+_ = card.Validate(vobject.ValidateRepair)
+v4, err := card.Convert(vobject.VCard40)
+if err != nil {
+	return err
+}
+fmt.Print(v4.Serialize())
+'''
+
+[[example]]
+title = "Validate uploaded .ics files in Laravel forms"
+text = "Attach laravelvobject.ICalendarRule() to a *web.Upload form field to validate untrusted uploads."
+lang = "go"
+code = '''
+type CalendarUploadForm struct {
+	File *web.Upload `json:"file"`
+}
+
+func (f *CalendarUploadForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.File, rule.Required,
+			laravelvobject.ICalendarRule().Profile(vobject.ValidateProfileCalDAV),
+		),
+	)
+}
+'''
