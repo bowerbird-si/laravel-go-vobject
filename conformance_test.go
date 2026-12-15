@@ -1067,13 +1067,13 @@ func vcardDatePartsMap(p vobject.VCardDateParts) map[string]any {
 	}
 }
 
-func TestConformanceMimeDir(t *testing.T)       { runConformanceGroup(t, "mimedir") }
-func TestConformanceJCalJCard(t *testing.T)     { runConformanceGroup(t, "jcal_jcard") }
-func TestConformanceXCalXCard(t *testing.T)     { runConformanceGroup(t, "xcal_xcard") }
-func TestConformanceValidate(t *testing.T)      { runConformanceGroup(t, "validate") }
-func TestConformanceVCardConvert(t *testing.T)  { runConformanceGroup(t, "vcard_convert") }
-func TestConformanceDateTimeTZ(t *testing.T)    { runConformanceGroup(t, "datetime_tz") }
-func TestConformanceRecur(t *testing.T)         { runConformanceGroup(t, "recur") }
+func TestConformanceMimeDir(t *testing.T)      { runConformanceGroup(t, "mimedir") }
+func TestConformanceJCalJCard(t *testing.T)    { runConformanceGroup(t, "jcal_jcard") }
+func TestConformanceXCalXCard(t *testing.T)    { runConformanceGroup(t, "xcal_xcard") }
+func TestConformanceValidate(t *testing.T)     { runConformanceGroup(t, "validate") }
+func TestConformanceVCardConvert(t *testing.T) { runConformanceGroup(t, "vcard_convert") }
+func TestConformanceDateTimeTZ(t *testing.T)   { runConformanceGroup(t, "datetime_tz") }
+func TestConformanceRecur(t *testing.T)        { runConformanceGroup(t, "recur") }
 func TestConformanceGeneratorsSplittersITip(t *testing.T) {
 	runConformanceGroup(t, "generators_splitters_itip")
 }
