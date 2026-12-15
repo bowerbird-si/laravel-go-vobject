@@ -37,7 +37,7 @@ func NewICalendarSplitter(r io.Reader, opts ...Option) (*ICalendarSplitter, erro
 	}
 	cal, ok := doc.AsVCalendar()
 	if !ok {
-		return nil, fmt.Errorf("%w: Supplied input could not be parsed as VCALENDAR.", ErrParse)
+		return nil, fmt.Errorf("%w: supplied input could not be parsed as VCALENDAR", ErrParse)
 	}
 
 	s := &ICalendarSplitter{
@@ -143,7 +143,7 @@ func (s *VCardSplitter) Next() (*VCard, error) {
 	}
 	card, ok := doc.AsVCard()
 	if !ok {
-		return nil, fmt.Errorf("%w: The supplied input contained non-VCARD data.", ErrParse)
+		return nil, fmt.Errorf("%w: the supplied input contained non-VCARD data", ErrParse)
 	}
 	return card, nil
 }

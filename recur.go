@@ -123,14 +123,14 @@ func (it *RRuleIterator) parseParts(parts map[string][]string) error {
 		case "INTERVAL":
 			n, err := strconv.Atoi(first)
 			if err != nil || n < 1 {
-				return fmt.Errorf("%w: INTERVAL in RRULE must be a positive integer!", ErrInvalidData)
+				return fmt.Errorf("%w: INTERVAL in RRULE must be a positive integer", ErrInvalidData)
 			}
 			it.interval = n
 
 		case "COUNT":
 			n, err := strconv.Atoi(first)
 			if err != nil || n < 1 {
-				return fmt.Errorf("%w: COUNT in RRULE must be a positive integer!", ErrInvalidData)
+				return fmt.Errorf("%w: COUNT in RRULE must be a positive integer", ErrInvalidData)
 			}
 			it.count = &n
 
@@ -166,7 +166,7 @@ func (it *RRuleIterator) parseParts(parts map[string][]string) error {
 			for _, v := range vals {
 				n, err := strconv.Atoi(v)
 				if err != nil || n < -366 || n == 0 || n > 366 {
-					return fmt.Errorf("%w: BYYEARDAY in RRULE must have value(s) from 1 to 366, or -366 to -1!", ErrInvalidData)
+					return fmt.Errorf("%w: BYYEARDAY in RRULE must have value(s) from 1 to 366, or -366 to -1", ErrInvalidData)
 				}
 				it.byYearDay = append(it.byYearDay, n)
 			}
@@ -176,7 +176,7 @@ func (it *RRuleIterator) parseParts(parts map[string][]string) error {
 			for _, v := range vals {
 				n, err := strconv.Atoi(v)
 				if err != nil || n < -53 || n == 0 || n > 53 {
-					return fmt.Errorf("%w: BYWEEKNO in RRULE must have value(s) from 1 to 53, or -53 to -1!", ErrInvalidData)
+					return fmt.Errorf("%w: BYWEEKNO in RRULE must have value(s) from 1 to 53, or -53 to -1", ErrInvalidData)
 				}
 				it.byWeekNo = append(it.byWeekNo, n)
 			}
@@ -186,7 +186,7 @@ func (it *RRuleIterator) parseParts(parts map[string][]string) error {
 			for _, v := range vals {
 				n, err := strconv.Atoi(v)
 				if err != nil || n < 1 || n > 12 {
-					return fmt.Errorf("%w: BYMONTH in RRULE must have value(s) between 1 and 12!", ErrInvalidData)
+					return fmt.Errorf("%w: BYMONTH in RRULE must have value(s) between 1 and 12", ErrInvalidData)
 				}
 				it.byMonth = append(it.byMonth, v)
 			}

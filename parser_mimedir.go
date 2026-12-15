@@ -45,7 +45,7 @@ func ReadVCalendar(r io.Reader, opts ...Option) (*VCalendar, error) {
 	}
 	cal, ok := doc.AsVCalendar()
 	if !ok {
-		return nil, fmt.Errorf("%w: Supplied input could not be parsed as VCALENDAR.", ErrParse)
+		return nil, fmt.Errorf("%w: supplied input could not be parsed as VCALENDAR", ErrParse)
 	}
 	return cal, nil
 }
@@ -58,7 +58,7 @@ func ReadVCard(r io.Reader, opts ...Option) (*VCard, error) {
 	}
 	card, ok := doc.AsVCard()
 	if !ok {
-		return nil, fmt.Errorf("%w: Supplied input could not be parsed as VCARD.", ErrParse)
+		return nil, fmt.Errorf("%w: supplied input could not be parsed as VCARD", ErrParse)
 	}
 	return card, nil
 }
@@ -110,9 +110,7 @@ func (p *MimeDirParser) Parse() (*Component, error) {
 		return nil, err
 	}
 	// Strip UTF-8 BOM on the first line.
-	if strings.HasPrefix(line, "\xEF\xBB\xBF") {
-		line = line[3:]
-	}
+	line = strings.TrimPrefix(line, "\xEF\xBB\xBF")
 
 	switch strings.ToUpper(line) {
 	case "BEGIN:VCALENDAR":
