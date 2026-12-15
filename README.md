@@ -9,8 +9,6 @@ Go port of [`sabre/vobject`](https://github.com/sabre-io/vobject): parse, valida
 It aims to produce the same output as the PHP package on Laravel for Go, and is tested against fixtures
 that PHP itself generates.
 
-**Status:** in development, not released yet.
-
 ## Quick start
 
 ```sh
@@ -84,8 +82,8 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 - **No PHPUnit trait (`testing.phpunit_assertions`):** `PHPUnitAssertions` is PHPUnit-specific; Go tests compare serialized output or parsed structures using standard `testing` assertions.
 - **Typed methods instead of PHP magic access (`node.php_magic_access`):** `__get`/`__set`/`__isset`/`__unset`, `ArrayAccess`, `ElementList`, and manual `Node::destroy()` are replaced by explicit typed methods (`Get`, `GetProperty`, `Select`, `SetProperty`, `Remove`, `Param`, `SetParam`) and Go garbage collection.
 - **Per-call `Limits` instead of mutable global `Settings` (`settings.global_state`):** Static globals (`Settings::$minDate`, `$maxDate`, `$maxRecurrences`, and global `TimeZoneUtil` registration) are replaced by immutable `DefaultMinDate()`/`DefaultMaxDate()` helpers and explicit per-call `Option` values so concurrent callers remain isolated.
-- **Hardened parsing and strict XML/cross-format safety:** Parsers and recurrence iterators enforce `DefaultLimits()` (including operation-wide expansion, free-busy, splitter, and iTIP budgets); `ReadXML` rejects `<!DOCTYPE`/`<!ENTITY` directives and ambiguous roots; `WriteXML` validates foreign `XML` fragments; `ReadJSON` validates token names and rejects CR/LF in non-text values; and `laravelvobject` upload rules enforce `OptionStrictSingle`.
-- **Stricter date, recurrence, and free-busy edge cases:** `ParseDate`/`ParseDateTime` reject non-calendar dates such as day `0`, month `0`, or `24:00:00` instead of silently rolling them over; `RRuleIterator` advances `SECONDLY` and `MINUTELY` monotonically under `MaxRecurrenceScanSteps` rather than stalling on the start timestamp; and `FreeBusyGenerator` honors `RDATE`-only events and per-override `TRANSP`/`STATUS` properties.
+- **Resource limits and XML/JSON validation:** Parsers and recurrence iterators enforce `DefaultLimits()` (including operation-wide expansion, free-busy, splitter, and iTIP budgets); `ReadXML` rejects `<!DOCTYPE`/`<!ENTITY` directives and ambiguous roots; `WriteXML` validates foreign `XML` fragments; `ReadJSON` validates token names and rejects CR/LF in non-text values; and `laravelvobject` upload rules enforce `OptionStrictSingle`.
+- **Date, recurrence, and free-busy edge cases:** `ParseDate`/`ParseDateTime` reject non-calendar dates such as day `0`, month `0`, or `24:00:00`; `RRuleIterator` advances `SECONDLY` and `MINUTELY` monotonically under `MaxRecurrenceScanSteps`; and `FreeBusyGenerator` honors `RDATE`-only events and per-override `TRANSP`/`STATUS` properties.
 
 ## Installation and configuration
 

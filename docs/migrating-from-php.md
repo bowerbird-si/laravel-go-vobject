@@ -81,5 +81,5 @@ fmt.Print(expanded.Serialize())
 ## Migration traps
 
 - **Errors instead of exceptions:** Every parser, converter, and iterator returns a Go `error` that matches sentinel errors via `errors.Is` (`ErrParse`, `ErrEOF`, `ErrInvalidData`, `ErrLimitExceeded`, `ErrMaxInstancesExceeded`, `ErrNoInstances`).
-- **Default resource bounds:** Unlike PHP where unbounded inputs can exhaust memory or hang on pathological `RRULE`s, Go enforces `DefaultLimits()` by default. Raise specific fields via `WithLimits(...)` only when processing trusted large calendars.
+- **Default resource bounds:** Go enforces `DefaultLimits()` by default. Raise specific fields via `WithLimits(...)` only when processing trusted large calendars.
 - **XML directives rejected:** `ReadXML` rejects `<!DOCTYPE` and `<!ENTITY` declarations to block XXE and entity-expansion attacks.

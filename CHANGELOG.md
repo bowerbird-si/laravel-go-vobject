@@ -6,6 +6,10 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+### Changed
+
+- Reworded migration and README notes in `docs/migrating-from-php.md` and `README.md` to use neutral language describing Go behaviour, and removed the stale pre-release status note from `README.md`.
+
 ## [0.1.0] - 2026-12-15
 
 ### Added
