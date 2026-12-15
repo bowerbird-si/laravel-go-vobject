@@ -14,17 +14,21 @@ const Version = "5.0.0"
 // VCARD documents.
 const DefaultProdID = "-//Sabre//Sabre VObject " + Version + "//EN"
 
-// DefaultMinDate is the default lower bound used by FreeBusyGenerator when no
-// explicit start date is supplied.
+// DefaultMinDate returns the immutable default lower bound (1900-01-01T00:00:00Z)
+// used by FreeBusyGenerator when no explicit start date is supplied.
 //
 // PHP equivalent: Sabre\VObject\Settings::$minDate.
-var DefaultMinDate = time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
+func DefaultMinDate() time.Time {
+	return time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
+}
 
-// DefaultMaxDate is the default upper bound used by FreeBusyGenerator when no
-// explicit end date is supplied.
+// DefaultMaxDate returns the immutable default upper bound (2100-01-01T00:00:00Z)
+// used by FreeBusyGenerator when no explicit end date is supplied.
 //
 // PHP equivalent: Sabre\VObject\Settings::$maxDate.
-var DefaultMaxDate = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
+func DefaultMaxDate() time.Time {
+	return time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
+}
 
 // DateUpperLimit is the hard upper timestamp bound (9999-12-31 23:59:59 UTC)
 // used by recurrence expansion to prevent unbounded future iteration.

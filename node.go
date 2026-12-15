@@ -256,11 +256,12 @@ type Component struct {
 	childOrder []string
 	children   map[string][]Node
 
-	cachedVCardVersion DocumentType
-	limits             Limits
-	clock              func() time.Time
-	uuidGen            func() string
-	defaultLoc         *time.Location
+	cachedVCardVersion    DocumentType
+	cachedVCardVersionSet bool
+	limits                Limits
+	clock                 func() time.Time
+	uuidGen               func() string
+	defaultLoc            *time.Location
 }
 
 func (*Component) nodeMarker() {}
@@ -427,23 +428,22 @@ func (c *Component) DocumentType() DocumentType {
 	case "VCALENDAR":
 		return ICalendar20
 	case "VCARD":
-		if r.cachedVCardVersion != 0 {
+		if r.cachedVCardVersionSet {
 			return r.cachedVCardVersion
 		}
 		ver := r.GetString("VERSION")
 		switch ver {
 		case "2.1":
 			r.cachedVCardVersion = VCard21
-			return VCard21
 		case "3.0":
 			r.cachedVCardVersion = VCard30
-			return VCard30
 		case "4.0":
 			r.cachedVCardVersion = VCard40
-			return VCard40
 		default:
-			return DocumentUnknown
+			r.cachedVCardVersion = DocumentUnknown
 		}
+		r.cachedVCardVersionSet = true
+		return r.cachedVCardVersion
 	default:
 		return DocumentUnknown
 	}
@@ -549,6 +549,10 @@ func (c *Component) Add(node Node) {
 		c.childOrder = append(c.childOrder, key)
 	}
 	c.children[key] = append(c.children[key], node)
+	if c.Name == "VCARD" && key == "VERSION" {
+		c.cachedVCardVersion = 0
+		c.cachedVCardVersionSet = false
+	}
 }
 
 func (c *Component) setRootRecursive(root *Component) {
@@ -608,6 +612,7 @@ func (c *Component) Remove(name string) {
 		}
 		if c.Name == "VCARD" && upper == "VERSION" {
 			c.cachedVCardVersion = 0
+			c.cachedVCardVersionSet = false
 		}
 		return
 	}
@@ -647,6 +652,10 @@ func (c *Component) RemoveNode(target Node) bool {
 				}
 			} else {
 				c.children[key] = list
+			}
+			if c.Name == "VCARD" && key == "VERSION" {
+				c.cachedVCardVersion = 0
+				c.cachedVCardVersionSet = false
 			}
 			return true
 		}
@@ -735,6 +744,17 @@ func (c *Component) SelectComponents(name string) []*Component {
 
 // Get returns the first matching child node, or nil.
 func (c *Component) Get(name string) Node {
+	if c == nil || name == "" {
+		return nil
+	}
+	upper := strings.ToUpper(name)
+	if idx := strings.IndexByte(upper, '.'); idx < 0 {
+		list := c.children[upper]
+		if len(list) == 0 {
+			return nil
+		}
+		return list[0]
+	}
 	matches := c.Select(name)
 	if len(matches) == 0 {
 		return nil
@@ -744,6 +764,18 @@ func (c *Component) Get(name string) Node {
 
 // GetProperty returns the first matching *Property child, or nil.
 func (c *Component) GetProperty(name string) *Property {
+	if c == nil || name == "" {
+		return nil
+	}
+	upper := strings.ToUpper(name)
+	if idx := strings.IndexByte(upper, '.'); idx < 0 {
+		for _, n := range c.children[upper] {
+			if p, ok := n.(*Property); ok {
+				return p
+			}
+		}
+		return nil
+	}
 	for _, n := range c.Select(name) {
 		if p, ok := n.(*Property); ok {
 			return p
@@ -754,6 +786,18 @@ func (c *Component) GetProperty(name string) *Property {
 
 // GetComponent returns the first matching *Component child, or nil.
 func (c *Component) GetComponent(name string) *Component {
+	if c == nil || name == "" {
+		return nil
+	}
+	upper := strings.ToUpper(name)
+	if idx := strings.IndexByte(upper, '.'); idx < 0 {
+		for _, n := range c.children[upper] {
+			if comp, ok := n.(*Component); ok {
+				return comp
+			}
+		}
+		return nil
+	}
 	for _, n := range c.Select(name) {
 		if comp, ok := n.(*Component); ok {
 			return comp

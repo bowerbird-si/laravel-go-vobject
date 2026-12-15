@@ -52,18 +52,67 @@ func ConvertVCard(input *VCard, targetVersion DocumentType) (*VCard, error) {
 	)
 	output.SetProperty("VERSION", newVer)
 	output.cachedVCardVersion = targetVersion
+	output.cachedVCardVersionSet = true
 	// Match Sabre: remove default generated UID so only input UID carries over.
 	output.Remove("UID")
 
+	state := &vcardConvertState{
+		usedItemGroups: make(map[int]struct{}),
+		nextItemGroup:  1,
+		maxProps:       input.limits.MaxProperties,
+		propCount:      len(output.Properties()),
+	}
+	if state.maxProps <= 0 {
+		state.maxProps = DefaultMaxProperties
+	}
 	for _, prop := range input.Properties() {
-		if err := convertVCardProperty(input, output, prop, targetVersion); err != nil {
+		state.recordGroup(prop.Group)
+	}
+
+	for _, prop := range input.Properties() {
+		if err := convertVCardProperty(input, output, prop, targetVersion, state); err != nil {
 			return nil, err
 		}
 	}
 	return output, nil
 }
 
-func convertVCardProperty(input, output *VCard, prop *Property, targetVersion DocumentType) error {
+type vcardConvertState struct {
+	usedItemGroups map[int]struct{}
+	nextItemGroup  int
+	maxProps       int
+	propCount      int
+}
+
+func (s *vcardConvertState) recordGroup(group string) {
+	if len(group) > 4 && strings.EqualFold(group[:4], "ITEM") {
+		if n, err := strconv.Atoi(group[4:]); err == nil && n > 0 {
+			s.usedItemGroups[n] = struct{}{}
+		}
+	}
+}
+
+func (s *vcardConvertState) allocItemGroup() string {
+	for {
+		if _, used := s.usedItemGroups[s.nextItemGroup]; !used {
+			n := s.nextItemGroup
+			s.usedItemGroups[n] = struct{}{}
+			s.nextItemGroup++
+			return "ITEM" + strconv.Itoa(n)
+		}
+		s.nextItemGroup++
+	}
+}
+
+func (s *vcardConvertState) addProps(delta int) error {
+	s.propCount += delta
+	if s.propCount > s.maxProps {
+		return fmt.Errorf("%w: converted vCard exceeds MaxProperties (%d)", ErrLimitExceeded, s.maxProps)
+	}
+	return nil
+}
+
+func convertVCardProperty(input, output *VCard, prop *Property, targetVersion DocumentType, state *vcardConvertState) error {
 	if prop.Name == "VERSION" || prop.Name == "PRODID" {
 		return nil
 	}
@@ -90,6 +139,12 @@ func convertVCardProperty(input, output *VCard, prop *Property, targetVersion Do
 		newProp.SetBinary(prop.Binary())
 	} else {
 		newProp.SetParts(prop.Parts())
+		if len(prop.subParts) > 0 {
+			newProp.subParts = make(map[int][]string, len(prop.subParts))
+			for idx, subs := range prop.subParts {
+				newProp.subParts[idx] = append([]string(nil), subs...)
+			}
+		}
 	}
 
 	switch targetVersion {
@@ -111,11 +166,10 @@ func convertVCardProperty(input, output *VCard, prop *Property, targetVersion Do
 			}
 			if newProp.Name == "ANNIVERSARY" {
 				newProp.Name = "X-ANNIVERSARY"
-				x := 1
-				for len(output.Select("ITEM"+strconv.Itoa(x)+".")) > 0 {
-					x++
+				if err := state.addProps(2); err != nil {
+					return err
 				}
-				grp := "ITEM" + strconv.Itoa(x)
+				grp := state.allocItemGroup()
 				abDate := output.CreateProperty(grp+".X-ABDATE", newProp.Value(), map[string][]string{"VALUE": {"DATE-AND-OR-TIME"}}, "DATE-AND-OR-TIME")
 				output.Add(abDate)
 				output.AddProperty(grp+".X-ABLABEL", "_$!<Anniversary>!$_")
@@ -200,6 +254,10 @@ func convertVCardProperty(input, output *VCard, prop *Property, targetVersion Do
 		newProp.SetParam("VALUE", newProp.ValueType())
 	}
 
+	if err := state.addProps(1); err != nil {
+		return err
+	}
+	state.recordGroup(newProp.Group)
 	output.Add(newProp)
 	return nil
 }
@@ -261,22 +319,28 @@ func convertURIToBinary(output *VCard, prop *Property) (*Property, error) {
 	meta := val[5:comma]
 	payload := val[comma+1:]
 
+	maxBin := DefaultMaxBinaryBytes
+	if output.limits.MaxBinaryBytes > 0 {
+		maxBin = output.limits.MaxBinaryBytes
+	}
+
 	if semi := strings.IndexByte(meta, ';'); semi >= 0 {
 		meta = meta[:semi]
-		maxBin := DefaultMaxBinaryBytes
-		if output.limits.MaxBinaryBytes > 0 {
-			maxBin = output.limits.MaxBinaryBytes
-		}
-		if base64.StdEncoding.DecodedLen(len(payload)) > maxBin {
+		if exactBase64DecodedLen(payload) > maxBin {
 			return nil, fmt.Errorf("%w: data URI payload exceeds MaxBinaryBytes (%d)", ErrLimitExceeded, maxBin)
 		}
 		decoded, err := base64.StdEncoding.DecodeString(payload)
 		if err != nil {
 			newProp.SetBinary(nil)
+		} else if len(decoded) > maxBin {
+			return nil, fmt.Errorf("%w: data URI payload exceeds MaxBinaryBytes (%d)", ErrLimitExceeded, maxBin)
 		} else {
 			newProp.SetBinary(decoded)
 		}
 	} else {
+		if len(payload) > maxBin {
+			return nil, fmt.Errorf("%w: data URI payload exceeds MaxBinaryBytes (%d)", ErrLimitExceeded, maxBin)
+		}
 		newProp.SetBinary([]byte(payload))
 	}
 

@@ -160,15 +160,88 @@ func assertJSONEqual(t *testing.T, label string, got, want any) {
 
 func runConformanceGroup(t *testing.T, group string) {
 	cf, ff := loadConformanceGroup(t, group)
+	seen := make(map[string]bool, len(cf.Cases))
 	for _, tc := range cf.Cases {
 		id := strField(tc, "id")
+		if id == "" {
+			t.Fatalf("empty case id in %s", group)
+		}
+		if seen[id] {
+			t.Fatalf("duplicate case id %q in %s", id, group)
+		}
+		seen[id] = true
 		expEntry, ok := ff.Cases[id]
 		if !ok {
 			t.Fatalf("missing fixture entry for case %s in %s", id, group)
 		}
+		caseAbility := strField(tc, "ability")
+		if caseAbility == "" || caseAbility != expEntry.Ability {
+			t.Fatalf("case %s ability mismatch: case=%q fixture=%q", id, caseAbility, expEntry.Ability)
+		}
 		t.Run(id, func(t *testing.T) {
 			runConformanceCase(t, tc, expEntry.Expected)
 		})
+	}
+	if len(seen) != len(ff.Cases) {
+		t.Fatalf("group %s has %d cases but %d fixture entries", group, len(seen), len(ff.Cases))
+	}
+}
+
+func TestConformanceManifestIntegrity(t *testing.T) {
+	rawParity, err := os.ReadFile("parity.toml")
+	if err != nil {
+		t.Fatalf("read parity.toml: %v", err)
+	}
+	reBlock := regexp.MustCompile(`(?s)\[\[ability\]\]\s*\nid\s*=\s*"([^"]+)".*?status\s*=\s*"([^"]+)"`)
+	declared := make(map[string]string)
+	for _, m := range reBlock.FindAllStringSubmatch(string(rawParity), -1) {
+		declared[m[1]] = m[2]
+	}
+	if len(declared) == 0 {
+		t.Fatalf("no abilities parsed from parity.toml")
+	}
+
+	caseFiles, err := filepath.Glob(filepath.Join("testdata", "conformance", "cases", "*.json"))
+	if err != nil || len(caseFiles) == 0 {
+		t.Fatalf("glob cases: %v (count=%d)", err, len(caseFiles))
+	}
+	seenIDs := make(map[string]string)
+	coveredAbilities := make(map[string]int)
+	totalCases := 0
+	for _, path := range caseFiles {
+		group := strings.TrimSuffix(filepath.Base(path), ".json")
+		cf, ff := loadConformanceGroup(t, group)
+		if len(cf.Cases) != len(ff.Cases) {
+			t.Fatalf("group %s case/fixture count mismatch: %d vs %d", group, len(cf.Cases), len(ff.Cases))
+		}
+		for _, tc := range cf.Cases {
+			id := strField(tc, "id")
+			ab := strField(tc, "ability")
+			if prev, dup := seenIDs[id]; dup {
+				t.Fatalf("duplicate case id %q across %s and %s", id, prev, group)
+			}
+			seenIDs[id] = group
+			if _, ok := declared[ab]; !ok {
+				t.Fatalf("case %s references undeclared ability %q", id, ab)
+			}
+			fx, ok := ff.Cases[id]
+			if !ok {
+				t.Fatalf("missing fixture for case %s", id)
+			}
+			if fx.Ability != ab {
+				t.Fatalf("ability mismatch on %s: case=%q fixture=%q", id, ab, fx.Ability)
+			}
+			coveredAbilities[ab]++
+			totalCases++
+		}
+	}
+	if totalCases != 100 {
+		t.Fatalf("total conformance cases = %d, want 100", totalCases)
+	}
+	for id, status := range declared {
+		if status == "covered" && coveredAbilities[id] == 0 {
+			t.Errorf("covered ability %q has 0 conformance fixtures", id)
+		}
 	}
 }
 

@@ -63,7 +63,7 @@ type Limits struct {
 	MaxJSONDepth             int
 	MaxBinaryBytes           int
 	// MaxExpandRange bounds the duration between start and end in VCalendar.Expand
-	// and FreeBusyGenerator when non-zero. Zero uses the 200-year default window.
+	// and FreeBusyGenerator when non-zero. Zero disables the range cap.
 	MaxExpandRange time.Duration
 }
 
@@ -174,19 +174,29 @@ const (
 	//
 	// PHP equivalent: Sabre\VObject\Reader::OPTION_IGNORE_INVALID_LINES.
 	OptionIgnoreInvalidLines ParseOption = 2
+
+	// OptionStrictSingle requires MIME Dir input to contain exactly one
+	// complete document with an explicit closing END: line and no trailing
+	// non-whitespace data before EOF (consuming up to MaxInputBytes+1 bytes).
+	// Used by upload validation rules to reject truncated or concatenated input.
+	OptionStrictSingle ParseOption = 4
 )
 
 // Option configures parsing, construction, expansion, and generation operations.
 type Option func(*options)
 
 type options struct {
-	limits          Limits
-	parseOptions    ParseOption
-	charset         string
-	clock           func() time.Time
-	uuidGen         func() string
-	defaultLocation *time.Location
-	defaults        *bool
+	limits             Limits
+	limitsSet          bool
+	parseOptions       ParseOption
+	charset            string
+	clock              func() time.Time
+	clockSet           bool
+	uuidGen            func() string
+	uuidGenSet         bool
+	defaultLocation    *time.Location
+	defaultLocationSet bool
+	defaults           *bool
 }
 
 func resolveOptions(opts []Option) (options, error) {
@@ -214,14 +224,21 @@ func resolveOptions(opts []Option) (options, error) {
 func WithLimits(limits Limits) Option {
 	return func(o *options) {
 		o.limits = limits
+		o.limitsSet = true
 	}
 }
 
-// WithParseOptions sets Reader / Parser bitflags (OptionForgiving, OptionIgnoreInvalidLines).
+// WithParseOptions sets Reader / Parser bitflags (OptionForgiving, OptionIgnoreInvalidLines, OptionStrictSingle).
 func WithParseOptions(flags ParseOption) Option {
 	return func(o *options) {
 		o.parseOptions |= flags
 	}
+}
+
+// WithStrictSingle enables OptionStrictSingle, requiring one complete document
+// with an explicit END: terminator and no trailing non-whitespace bytes.
+func WithStrictSingle() Option {
+	return WithParseOptions(OptionStrictSingle)
 }
 
 // WithForgiving enables OptionForgiving during parsing.
@@ -253,6 +270,7 @@ func WithClock(fn func() time.Time) Option {
 	return func(o *options) {
 		if fn != nil {
 			o.clock = fn
+			o.clockSet = true
 		}
 	}
 }
@@ -263,6 +281,7 @@ func WithUUIDGenerator(fn func() string) Option {
 	return func(o *options) {
 		if fn != nil {
 			o.uuidGen = fn
+			o.uuidGenSet = true
 		}
 	}
 }
@@ -273,6 +292,7 @@ func WithDefaultLocation(loc *time.Location) Option {
 	return func(o *options) {
 		if loc != nil {
 			o.defaultLocation = loc
+			o.defaultLocationSet = true
 		}
 	}
 }

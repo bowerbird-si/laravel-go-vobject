@@ -4,12 +4,15 @@ package vobject
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
+
+const maxRecurInterval = 1_000_000
 
 var (
 	reByDayPart = regexp.MustCompile(`^(?i)([+\-])?([1-5])?(MO|TU|WE|TH|FR|SA|SU)$`)
@@ -122,7 +125,7 @@ func (it *RRuleIterator) parseParts(parts map[string][]string) error {
 
 		case "INTERVAL":
 			n, err := strconv.Atoi(first)
-			if err != nil || n < 1 {
+			if err != nil || n < 1 || n > maxRecurInterval {
 				return fmt.Errorf("%w: INTERVAL in RRULE must be a positive integer", ErrInvalidData)
 			}
 			it.interval = n
@@ -135,70 +138,129 @@ func (it *RRuleIterator) parseParts(parts map[string][]string) error {
 			it.count = &n
 
 		case "BYSECOND":
-			it.bySecond = append([]string(nil), vals...)
+			seen := make(map[int]struct{}, len(vals))
+			it.bySecond = make([]string, 0, len(vals))
+			for _, v := range vals {
+				n, err := strconv.Atoi(v)
+				if err != nil || n < 0 || n > 60 {
+					return fmt.Errorf("%w: BYSECOND in RRULE must have value(s) between 0 and 60", ErrInvalidData)
+				}
+				if _, ok := seen[n]; !ok {
+					seen[n] = struct{}{}
+					it.bySecond = append(it.bySecond, strconv.Itoa(n))
+				}
+			}
 
 		case "BYMINUTE":
-			it.byMinute = append([]string(nil), vals...)
+			seen := make(map[int]struct{}, len(vals))
+			it.byMinute = make([]string, 0, len(vals))
+			for _, v := range vals {
+				n, err := strconv.Atoi(v)
+				if err != nil || n < 0 || n > 59 {
+					return fmt.Errorf("%w: BYMINUTE in RRULE must have value(s) between 0 and 59", ErrInvalidData)
+				}
+				if _, ok := seen[n]; !ok {
+					seen[n] = struct{}{}
+					it.byMinute = append(it.byMinute, strconv.Itoa(n))
+				}
+			}
 
 		case "BYHOUR":
-			it.byHour = append([]string(nil), vals...)
+			seen := make(map[int]struct{}, len(vals))
+			it.byHour = make([]string, 0, len(vals))
+			for _, v := range vals {
+				n, err := strconv.Atoi(v)
+				if err != nil || n < 0 || n > 23 {
+					return fmt.Errorf("%w: BYHOUR in RRULE must have value(s) between 0 and 23", ErrInvalidData)
+				}
+				if _, ok := seen[n]; !ok {
+					seen[n] = struct{}{}
+					it.byHour = append(it.byHour, strconv.Itoa(n))
+				}
+			}
 
 		case "BYDAY":
+			seen := make(map[string]struct{}, len(vals))
+			it.byDay = make([]string, 0, len(vals))
 			for _, part := range vals {
 				if !reByDayPart.MatchString(part) {
 					return fmt.Errorf("%w: Invalid part in BYDAY clause: %s", ErrInvalidData, part)
 				}
+				up := strings.ToUpper(part)
+				if _, ok := seen[up]; !ok {
+					seen[up] = struct{}{}
+					it.byDay = append(it.byDay, up)
+				}
 			}
-			it.byDay = upperSlice(vals)
 
 		case "BYMONTHDAY":
+			seen := make(map[int]struct{}, len(vals))
 			it.byMonthDay = make([]int, 0, len(vals))
 			for _, v := range vals {
 				n, err := strconv.Atoi(v)
-				if err != nil {
+				if err != nil || n < -31 || n == 0 || n > 31 {
 					return fmt.Errorf("%w: invalid BYMONTHDAY value: %s", ErrInvalidData, v)
 				}
-				it.byMonthDay = append(it.byMonthDay, n)
+				if _, ok := seen[n]; !ok {
+					seen[n] = struct{}{}
+					it.byMonthDay = append(it.byMonthDay, n)
+				}
 			}
 
 		case "BYYEARDAY":
+			seen := make(map[int]struct{}, len(vals))
 			it.byYearDay = make([]int, 0, len(vals))
 			for _, v := range vals {
 				n, err := strconv.Atoi(v)
 				if err != nil || n < -366 || n == 0 || n > 366 {
 					return fmt.Errorf("%w: BYYEARDAY in RRULE must have value(s) from 1 to 366, or -366 to -1", ErrInvalidData)
 				}
-				it.byYearDay = append(it.byYearDay, n)
+				if _, ok := seen[n]; !ok {
+					seen[n] = struct{}{}
+					it.byYearDay = append(it.byYearDay, n)
+				}
 			}
 
 		case "BYWEEKNO":
+			seen := make(map[int]struct{}, len(vals))
 			it.byWeekNo = make([]int, 0, len(vals))
 			for _, v := range vals {
 				n, err := strconv.Atoi(v)
 				if err != nil || n < -53 || n == 0 || n > 53 {
 					return fmt.Errorf("%w: BYWEEKNO in RRULE must have value(s) from 1 to 53, or -53 to -1", ErrInvalidData)
 				}
-				it.byWeekNo = append(it.byWeekNo, n)
+				if _, ok := seen[n]; !ok {
+					seen[n] = struct{}{}
+					it.byWeekNo = append(it.byWeekNo, n)
+				}
 			}
 
 		case "BYMONTH":
+			seen := make(map[int]struct{}, len(vals))
 			it.byMonth = make([]string, 0, len(vals))
 			for _, v := range vals {
 				n, err := strconv.Atoi(v)
 				if err != nil || n < 1 || n > 12 {
 					return fmt.Errorf("%w: BYMONTH in RRULE must have value(s) between 1 and 12", ErrInvalidData)
 				}
-				it.byMonth = append(it.byMonth, v)
+				if _, ok := seen[n]; !ok {
+					seen[n] = struct{}{}
+					it.byMonth = append(it.byMonth, strconv.Itoa(n))
+				}
 			}
 
 		case "BYSETPOS":
+			seen := make(map[int]struct{}, len(vals))
 			it.bySetPos = make([]int, 0, len(vals))
 			for _, v := range vals {
 				n, err := strconv.Atoi(v)
-				if err != nil {
+				if err != nil || n < -366 || n == 0 || n > 366 {
 					return fmt.Errorf("%w: invalid BYSETPOS value: %s", ErrInvalidData, v)
 				}
-				it.bySetPos = append(it.bySetPos, n)
+				if _, ok := seen[n]; !ok {
+					seen[n] = struct{}{}
+					it.bySetPos = append(it.bySetPos, n)
+				}
 			}
 
 		case "WKST":
@@ -273,7 +335,15 @@ func (it *RRuleIterator) Next() {
 	if !it.hasCurrent || it.err != nil {
 		return
 	}
+	if !it.checkScanBudget() {
+		return
+	}
+	prev := it.currentDate
 	switch it.frequency {
+	case "secondly":
+		it.nextSecondly()
+	case "minutely":
+		it.nextMinutely()
 	case "hourly":
 		it.nextHourly()
 	case "daily":
@@ -284,8 +354,43 @@ func (it *RRuleIterator) Next() {
 		it.nextMonthly()
 	case "yearly":
 		it.nextYearly()
+	default:
+		it.hasCurrent = false
+		it.err = fmt.Errorf("%w: unsupported FREQ=%s", ErrInvalidData, it.frequency)
+		return
+	}
+	if it.hasCurrent && it.err == nil && !it.currentDate.After(prev) {
+		it.hasCurrent = false
+		it.err = fmt.Errorf("%w: RRULE failed to advance past %s", ErrInvalidData, prev.Format(time.RFC3339))
+		return
 	}
 	it.counter++
+}
+
+func (it *RRuleIterator) nextSecondly() {
+	if int64(it.interval) > math.MaxInt64/int64(time.Second) {
+		it.hasCurrent = false
+		return
+	}
+	next := it.currentDate.Add(time.Duration(it.interval) * time.Second)
+	if !next.After(it.currentDate) || next.Unix() > DateUpperLimit {
+		it.hasCurrent = false
+		return
+	}
+	it.currentDate = next
+}
+
+func (it *RRuleIterator) nextMinutely() {
+	if int64(it.interval) > math.MaxInt64/int64(time.Minute) {
+		it.hasCurrent = false
+		return
+	}
+	next := it.currentDate.Add(time.Duration(it.interval) * time.Minute)
+	if !next.After(it.currentDate) || next.Unix() > DateUpperLimit {
+		it.hasCurrent = false
+		return
+	}
+	it.currentDate = next
 }
 
 func (it *RRuleIterator) checkScanBudget() bool {
@@ -305,10 +410,23 @@ func wallDate(year int, month time.Month, day, hour, minute, sec int, loc *time.
 func (it *RRuleIterator) advanceWallDate(addYears, addMonths, addDays int) {
 	sh, sm, ss := it.startDate.Clock()
 	y, m, d := it.currentDate.Date()
-	it.currentDate = wallDate(y+addYears, m+time.Month(addMonths), d+addDays, sh, sm, ss, it.currentDate.Location())
+	if y+addYears > 9999 || y+addYears < 1 {
+		it.hasCurrent = false
+		return
+	}
+	next := wallDate(y+addYears, m+time.Month(addMonths), d+addDays, sh, sm, ss, it.currentDate.Location())
+	if next.Year() > 9999 || next.Unix() > DateUpperLimit {
+		it.hasCurrent = false
+		return
+	}
+	it.currentDate = next
 }
 
 func (it *RRuleIterator) nextHourly() {
+	if int64(it.interval) > math.MaxInt64/int64(time.Hour) {
+		it.hasCurrent = false
+		return
+	}
 	prev := it.currentDate
 	it.currentDate = it.currentDate.Add(time.Duration(it.interval) * time.Hour)
 	if it.hourJump == 0 {
@@ -323,7 +441,7 @@ func (it *RRuleIterator) nextHourly() {
 		it.currentDate = it.currentDate.Add(-time.Duration(it.hourJump) * time.Hour)
 		it.hourJump = 0
 	}
-	if it.currentDate.Unix() > DateUpperLimit {
+	if !it.currentDate.After(prev) || it.currentDate.Unix() > DateUpperLimit {
 		it.hasCurrent = false
 	}
 }
@@ -432,8 +550,12 @@ func (it *RRuleIterator) nextMonthly() {
 				if !it.checkScanBudget() {
 					return
 				}
+				if int64(it.interval)*int64(inc) > 120_000 {
+					it.hasCurrent = false
+					return
+				}
 				cand := wallDate(y, m+time.Month(it.interval*inc), curDay, sh, sm, ss, loc)
-				if cand.Unix() > DateUpperLimit {
+				if cand.Year() > 9999 || cand.Unix() > DateUpperLimit {
 					it.hasCurrent = false
 					return
 				}
@@ -494,6 +616,10 @@ func (it *RRuleIterator) nextYearly() {
 				if !it.checkScanBudget() {
 					return
 				}
+				if int64(it.interval)*int64(inc) > int64(9999-curY) {
+					it.hasCurrent = false
+					return
+				}
 				cand := wallDate(curY+it.interval*inc, time.February, 29, sh, sm, ss, loc)
 				if cand.Unix() > DateUpperLimit {
 					it.hasCurrent = false
@@ -509,8 +635,16 @@ func (it *RRuleIterator) nextYearly() {
 		if len(it.byWeekNo) > 0 {
 			var dayOffsets []int
 			if len(it.byDay) > 0 {
+				seenOff := make(map[int]struct{}, 7)
 				for _, d := range it.byDay {
-					dayOffsets = append(dayOffsets, dayMap[d[len(d)-2:]])
+					off := dayMap[d[len(d)-2:]]
+					if off == 0 {
+						off = 7
+					}
+					if _, ok := seenOff[off]; !ok {
+						seenOff[off] = struct{}{}
+						dayOffsets = append(dayOffsets, off)
+					}
 				}
 			} else {
 				dayOffsets = []int{1}
@@ -520,47 +654,61 @@ func (it *RRuleIterator) nextYearly() {
 				if !it.checkScanBudget() {
 					return
 				}
-				var checkDates []time.Time
+				var best time.Time
+				hasBest := false
 				for _, wn := range it.byWeekNo {
 					for _, off := range dayOffsets {
+						if !it.checkScanBudget() {
+							return
+						}
 						cand := isoWeekDate(year, wn, off, sh, sm, ss, loc)
-						if cand.After(it.currentDate) {
-							checkDates = append(checkDates, cand)
+						if cand.After(it.currentDate) && (!hasBest || cand.Before(best)) {
+							best = cand
+							hasBest = true
 						}
 					}
 				}
-				if len(checkDates) > 0 {
-					sort.Slice(checkDates, func(i, j int) bool { return checkDates[i].Before(checkDates[j]) })
-					it.currentDate = checkDates[0]
+				if hasBest {
+					it.currentDate = best
 					if it.currentDate.Unix() > DateUpperLimit {
 						it.hasCurrent = false
 					}
 					return
 				}
-				year += it.interval
-				if year > 9999 {
+				if year > 9999-it.interval {
 					it.hasCurrent = false
 					return
 				}
+				year += it.interval
 			}
 		}
 
 		if len(it.byYearDay) > 0 {
-			var dayOffsets []int
+			var allowedDay [8]bool
 			if len(it.byDay) > 0 {
 				for _, d := range it.byDay {
-					dayOffsets = append(dayOffsets, dayMap[d[len(d)-2:]])
+					off := dayMap[d[len(d)-2:]]
+					if off == 0 {
+						off = 7
+					}
+					allowedDay[off] = true
 				}
 			} else {
-				dayOffsets = []int{1, 2, 3, 4, 5, 6, 7}
+				for i := 1; i <= 7; i++ {
+					allowedDay[i] = true
+				}
 			}
 			year := curY
 			for {
 				if !it.checkScanBudget() {
 					return
 				}
-				var checkDates []time.Time
+				var best time.Time
+				hasBest := false
 				for _, yd := range it.byYearDay {
+					if !it.checkScanBudget() {
+						return
+					}
 					var cand time.Time
 					if yd > 0 {
 						cand = wallDate(year, time.January, 1+(yd-1), sh, sm, ss, loc)
@@ -571,23 +719,23 @@ func (it *RRuleIterator) nextYearly() {
 					if isoWD == 0 {
 						isoWD = 7
 					}
-					if cand.After(it.currentDate) && containsInt(dayOffsets, isoWD) {
-						checkDates = append(checkDates, cand)
+					if cand.After(it.currentDate) && allowedDay[isoWD] && (!hasBest || cand.Before(best)) {
+						best = cand
+						hasBest = true
 					}
 				}
-				if len(checkDates) > 0 {
-					sort.Slice(checkDates, func(i, j int) bool { return checkDates[i].Before(checkDates[j]) })
-					it.currentDate = checkDates[0]
+				if hasBest {
+					it.currentDate = best
 					if it.currentDate.Unix() > DateUpperLimit {
 						it.hasCurrent = false
 					}
 					return
 				}
-				year += it.interval
-				if year > 9999 {
+				if year > 9999-it.interval {
 					it.hasCurrent = false
 					return
 				}
+				year += it.interval
 			}
 		}
 
@@ -632,6 +780,10 @@ func (it *RRuleIterator) nextYearly() {
 				}
 				monthNum++
 				if monthNum > 12 {
+					if year > 9999-it.interval {
+						it.hasCurrent = false
+						return
+					}
 					year += it.interval
 					monthNum = 1
 				}
@@ -656,6 +808,10 @@ func (it *RRuleIterator) nextYearly() {
 		}
 		monthNum++
 		if monthNum > 12 {
+			if year > 9999-it.interval {
+				it.hasCurrent = false
+				return
+			}
 			year += it.interval
 			monthNum = 1
 		}
@@ -691,63 +847,74 @@ func (it *RRuleIterator) getMonthlyOccurrences() []int {
 	y, m, _ := it.currentDate.Date()
 	dim := daysInMonth(y, m)
 
-	var byDayResults []int
+	var byDayMask [32]bool
 	if len(it.byDay) > 0 {
 		for _, daySpec := range it.byDay {
 			wd := dayMap[daySpec[len(daySpec)-2:]]
-			var hits []int
+			var hits [6]int
+			hitCount := 0
 			for d := 1; d <= dim; d++ {
 				if int(time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Weekday()) == wd {
-					hits = append(hits, d)
+					hits[hitCount] = d
+					hitCount++
 				}
 			}
 			if len(daySpec) > 2 {
 				off, _ := strconv.Atoi(daySpec[:len(daySpec)-2])
 				if off > 0 {
-					if off-1 < len(hits) {
-						byDayResults = append(byDayResults, hits[off-1])
+					if off-1 < hitCount {
+						byDayMask[hits[off-1]] = true
 					}
 				} else if off < 0 {
-					idx := len(hits) + off
-					if idx >= 0 && idx < len(hits) {
-						byDayResults = append(byDayResults, hits[idx])
+					idx := hitCount + off
+					if idx >= 0 && idx < hitCount {
+						byDayMask[hits[idx]] = true
 					}
 				}
 			} else {
-				byDayResults = append(byDayResults, hits...)
+				for i := 0; i < hitCount; i++ {
+					byDayMask[hits[i]] = true
+				}
 			}
 		}
 	}
 
-	var byMonthDayResults []int
+	var byMonthDayMask [32]bool
 	if len(it.byMonthDay) > 0 {
 		for _, md := range it.byMonthDay {
 			if md > dim || md < -dim {
 				continue
 			}
 			if md > 0 {
-				byMonthDayResults = append(byMonthDayResults, md)
+				byMonthDayMask[md] = true
 			} else {
-				byMonthDayResults = append(byMonthDayResults, dim+1+md)
+				byMonthDayMask[dim+1+md] = true
 			}
 		}
 	}
 
-	var result []int
+	result := make([]int, 0, dim)
 	switch {
 	case len(it.byMonthDay) > 0 && len(it.byDay) > 0:
-		for _, md := range byMonthDayResults {
-			if containsInt(byDayResults, md) {
-				result = append(result, md)
+		for d := 1; d <= dim; d++ {
+			if byDayMask[d] && byMonthDayMask[d] {
+				result = append(result, d)
 			}
 		}
 	case len(it.byMonthDay) > 0:
-		result = byMonthDayResults
+		for d := 1; d <= dim; d++ {
+			if byMonthDayMask[d] {
+				result = append(result, d)
+			}
+		}
 	default:
-		result = byDayResults
+		for d := 1; d <= dim; d++ {
+			if byDayMask[d] {
+				result = append(result, d)
+			}
+		}
 	}
 
-	result = uniqueSortedInts(result)
 	if len(it.bySetPos) == 0 {
 		return result
 	}
@@ -770,21 +937,6 @@ func (it *RRuleIterator) byDayNumbers() []int {
 	out := make([]int, 0, len(it.byDay))
 	for _, d := range it.byDay {
 		out = append(out, dayMap[d[len(d)-2:]])
-	}
-	return out
-}
-
-func uniqueSortedInts(in []int) []int {
-	if len(in) == 0 {
-		return nil
-	}
-	cp := append([]int(nil), in...)
-	sort.Ints(cp)
-	out := cp[:1]
-	for _, v := range cp[1:] {
-		if v != out[len(out)-1] {
-			out = append(out, v)
-		}
 	}
 	return out
 }
@@ -902,6 +1054,7 @@ func (it *RDateIterator) FastForward(dt time.Time) {
 // PHP equivalent: Sabre\VObject\Recur\EventIterator.
 type EventIterator struct {
 	timeZone      *time.Location
+	sourceCal     *Component
 	masterEvent   *Component
 	overrides     []*Component
 	exceptions    map[int64]bool
@@ -917,6 +1070,7 @@ type EventIterator struct {
 	hasNextDate    bool
 	currentOveride *Component
 	counter        int
+	scanSteps      int
 	limits         Limits
 	err            error
 }
@@ -948,12 +1102,23 @@ func NewEventIterator(cal *VCalendar, uid string, loc *time.Location, opts ...Op
 	if len(events) == 0 {
 		return nil, fmt.Errorf("%w: Could not find event with UID %s", ErrInvalidArgument, uid)
 	}
-	return NewEventIteratorFromEvents(events, loc, opts...)
+	return newEventIteratorFromEvents(cal.Component, events, loc, opts...)
 }
 
 // NewEventIteratorFromEvents constructs an EventIterator from one or more
 // VEVENT components sharing a UID (master and/or RECURRENCE-ID overrides).
 func NewEventIteratorFromEvents(events []*Component, loc *time.Location, opts ...Option) (*EventIterator, error) {
+	var srcCal *Component
+	for _, ev := range events {
+		if ev != nil && ev.root != nil {
+			srcCal = ev.root
+			break
+		}
+	}
+	return newEventIteratorFromEvents(srcCal, events, loc, opts...)
+}
+
+func newEventIteratorFromEvents(sourceCal *Component, events []*Component, loc *time.Location, opts ...Option) (*EventIterator, error) {
 	if len(events) == 0 {
 		return nil, fmt.Errorf("%w: no VEVENT components provided", ErrInvalidArgument)
 	}
@@ -961,12 +1126,22 @@ func NewEventIteratorFromEvents(events []*Component, loc *time.Location, opts ..
 	if err != nil {
 		return nil, err
 	}
+	if !cfg.limitsSet && sourceCal != nil && sourceCal.limits.MaxRecurrences > 0 {
+		cfg.limits = sourceCal.limits
+	}
 	if loc == nil {
-		loc = time.UTC
+		if cfg.defaultLocationSet && cfg.defaultLocation != nil {
+			loc = cfg.defaultLocation
+		} else if sourceCal != nil && sourceCal.defaultLoc != nil {
+			loc = sourceCal.defaultLoc
+		} else {
+			loc = time.UTC
+		}
 	}
 
 	it := &EventIterator{
 		timeZone:   loc,
+		sourceCal:  sourceCal,
 		exceptions: make(map[int64]bool),
 		limits:     cfg.limits,
 	}
@@ -976,7 +1151,7 @@ func NewEventIteratorFromEvents(events []*Component, loc *time.Location, opts ..
 			continue
 		}
 		if recID := ev.GetProperty("RECURRENCE-ID"); recID != nil {
-			dt, err := recID.DateTime(loc)
+			dt, err := recID.dateTimeWithCalendar(loc, sourceCal)
 			if err != nil {
 				return nil, err
 			}
@@ -999,7 +1174,7 @@ func NewEventIteratorFromEvents(events []*Component, loc *time.Location, opts ..
 	if dtStartProp == nil {
 		return nil, fmt.Errorf("%w: VEVENT is missing DTSTART", ErrInvalidData)
 	}
-	startDate, err := dtStartProp.DateTime(loc)
+	startDate, err := dtStartProp.dateTimeWithCalendar(loc, sourceCal)
 	if err != nil {
 		return nil, err
 	}
@@ -1007,7 +1182,7 @@ func NewEventIteratorFromEvents(events []*Component, loc *time.Location, opts ..
 	it.allDay = !dtStartProp.HasTime()
 
 	for _, exProp := range it.masterEvent.SelectProperties("EXDATE") {
-		dts, err := exProp.DateTimes(loc)
+		dts, err := exProp.dateTimesWithCalendar(loc, sourceCal)
 		if err != nil {
 			return nil, err
 		}
@@ -1016,20 +1191,29 @@ func NewEventIteratorFromEvents(events []*Component, loc *time.Location, opts ..
 		}
 	}
 
-	// Compute fixed event duration in seconds (matching sabre/vobject).
+	// Compute fixed event duration in seconds (matching sabre/vobject),
+	// guarding against time.Duration int64 overflow.
 	if dtEndProp := it.masterEvent.GetProperty("DTEND"); dtEndProp != nil {
-		endDate, err := dtEndProp.DateTime(loc)
+		endDate, err := dtEndProp.dateTimeWithCalendar(loc, sourceCal)
 		if err != nil {
 			return nil, err
 		}
-		it.eventDuration = time.Duration(endDate.Unix()-startDate.Unix()) * time.Second
+		diffSec := endDate.Unix() - startDate.Unix()
+		if diffSec > maxDurationSeconds || diffSec < -maxDurationSeconds {
+			return nil, fmt.Errorf("%w: event duration exceeds representable range", ErrInvalidData)
+		}
+		it.eventDuration = time.Duration(diffSec) * time.Second
 	} else if durProp := it.masterEvent.GetProperty("DURATION"); durProp != nil {
 		d, err := durProp.Duration()
 		if err != nil {
 			return nil, err
 		}
 		endDate := d.AddTo(startDate)
-		it.eventDuration = time.Duration(endDate.Unix()-startDate.Unix()) * time.Second
+		diffSec := endDate.Unix() - startDate.Unix()
+		if diffSec > maxDurationSeconds || diffSec < -maxDurationSeconds {
+			return nil, fmt.Errorf("%w: event duration exceeds representable range", ErrInvalidData)
+		}
+		it.eventDuration = time.Duration(diffSec) * time.Second
 	} else if it.allDay {
 		it.eventDuration = 24 * time.Hour
 	} else {
@@ -1076,7 +1260,7 @@ func (it *EventIterator) Rewind() {
 		if dtProp == nil {
 			continue
 		}
-		dt, err := dtProp.DateTime(it.timeZone)
+		dt, err := dtProp.dateTimeWithCalendar(it.timeZone, it.sourceCal)
 		if err != nil {
 			continue
 		}
@@ -1088,6 +1272,7 @@ func (it *EventIterator) Rewind() {
 	})
 
 	it.counter = 0
+	it.scanSteps = 0
 	it.hasNextDate = false
 	it.currentOveride = nil
 	it.currentDate = it.startDate
@@ -1118,6 +1303,12 @@ func (it *EventIterator) Next() {
 		it.hasNextDate = false
 	} else {
 		for it.recurIter.Valid() {
+			it.scanSteps++
+			if it.scanSteps > it.limits.MaxRecurrenceScanSteps {
+				it.hasCurrent = false
+				it.err = fmt.Errorf("%w: event recurrence scan exceeded MaxRecurrenceScanSteps (%d)", ErrLimitExceeded, it.limits.MaxRecurrenceScanSteps)
+				return
+			}
 			cur := it.recurIter.Current()
 			it.recurIter.Next()
 			if err := it.recurIter.Err(); err != nil {
@@ -1148,7 +1339,7 @@ func (it *EventIterator) Next() {
 				it.nextDate = cand
 				it.hasNextDate = true
 			}
-			dt, err := ov.GetProperty("DTSTART").DateTime(it.timeZone)
+			dt, err := ov.GetProperty("DTSTART").dateTimeWithCalendar(it.timeZone, it.sourceCal)
 			if err != nil {
 				it.hasCurrent = false
 				it.err = err
@@ -1214,7 +1405,7 @@ func (it *EventIterator) DTEnd() time.Time {
 	}
 	if it.currentOveride != nil {
 		if endProp := it.currentOveride.GetProperty("DTEND"); endProp != nil {
-			if dt, err := endProp.DateTime(it.timeZone); err == nil {
+			if dt, err := endProp.dateTimeWithCalendar(it.timeZone, it.sourceCal); err == nil {
 				return dt
 			}
 		}
@@ -1285,23 +1476,40 @@ func (cal *VCalendar) Expand(start, end time.Time, loc *time.Location, opts ...O
 	if err != nil {
 		return nil, err
 	}
-	if cal.limits.MaxRecurrences > 0 && len(opts) == 0 {
+	// Inherit the calendar's configured limits/clock/uuid/defaultLoc unless
+	// explicitly overridden by the caller in opts.
+	if !cfg.limitsSet && cal.limits.MaxRecurrences > 0 {
 		cfg.limits = cal.limits
+	}
+	if !cfg.clockSet && cal.clock != nil {
+		cfg.clock = cal.clock
+	}
+	if !cfg.uuidGenSet && cal.uuidGen != nil {
+		cfg.uuidGen = cal.uuidGen
+	}
+	refLoc := loc
+	if refLoc == nil {
+		if cfg.defaultLocationSet && cfg.defaultLocation != nil {
+			refLoc = cfg.defaultLocation
+		} else if cal.defaultLoc != nil {
+			refLoc = cal.defaultLoc
+		} else {
+			refLoc = time.UTC
+		}
 	}
 	if cfg.limits.MaxExpandRange > 0 && end.Sub(start) > cfg.limits.MaxExpandRange {
 		return nil, fmt.Errorf("%w: expand time range exceeds MaxExpandRange", ErrLimitExceeded)
-	}
-	if loc == nil {
-		loc = time.UTC
 	}
 
 	var stripTimezones func(comp *Component)
 	stripTimezones = func(comp *Component) {
 		for _, prop := range comp.Properties() {
 			if (prop.kind == kindICalDateTime || prop.kind == kindICalDate) && prop.HasTime() {
-				dts, err := prop.DateTimes(loc)
+				dts, err := prop.dateTimesWithCalendar(refLoc, cal.Component)
 				if err == nil && len(dts) > 0 {
-					dts[0] = dts[0].UTC()
+					for i := range dts {
+						dts[i] = dts[i].UTC()
+					}
 					prop.SetDateTimes(dts, false)
 				}
 			}
@@ -1313,10 +1521,34 @@ func (cal *VCalendar) Expand(start, end time.Time, loc *time.Location, opts ...O
 
 	out := NewVCalendar(
 		WithLimits(cfg.limits),
-		WithClock(cal.clock),
-		WithUUIDGenerator(cal.uuidGen),
-		WithDefaultLocation(loc),
+		WithClock(cfg.clock),
+		WithUUIDGenerator(cfg.uuidGen),
+		WithDefaultLocation(refLoc),
 	)
+
+	maxClonedBytes := cfg.limits.MaxInputBytes * 4
+	if maxClonedBytes < cfg.limits.MaxInputBytes {
+		maxClonedBytes = cfg.limits.MaxInputBytes
+	}
+	totalOutComps := 1
+	totalOutProps := 0
+	totalClonedBytes := 0
+	accountOutput := func(c *Component) error {
+		comps, props, estBytes := estimateComponentStats(c)
+		totalOutComps += comps
+		totalOutProps += props
+		totalClonedBytes += estBytes
+		if totalOutComps > cfg.limits.MaxComponents {
+			return fmt.Errorf("%w: expanded calendar exceeds MaxComponents (%d)", ErrLimitExceeded, cfg.limits.MaxComponents)
+		}
+		if totalOutProps > cfg.limits.MaxProperties {
+			return fmt.Errorf("%w: expanded calendar exceeds MaxProperties (%d)", ErrLimitExceeded, cfg.limits.MaxProperties)
+		}
+		if totalClonedBytes > maxClonedBytes {
+			return fmt.Errorf("%w: expanded calendar exceeds clone byte budget (%d)", ErrLimitExceeded, maxClonedBytes)
+		}
+		return nil
+	}
 
 	var recurringOrder []string
 	recurringEvents := make(map[string][]*Component)
@@ -1328,6 +1560,7 @@ func (cal *VCalendar) Expand(start, end time.Time, loc *time.Location, opts ...O
 		}
 		out.Remove(prop.Name)
 		out.Add(prop.Clone())
+		totalOutProps++
 	}
 
 	for _, child := range cal.Components() {
@@ -1342,23 +1575,34 @@ func (cal *VCalendar) Expand(start, end time.Time, loc *time.Location, opts ...O
 			if _, exists := recurringEvents[uid]; !exists {
 				recurringOrder = append(recurringOrder, uid)
 			}
-			recurringEvents[uid] = append(recurringEvents[uid], child.Clone())
+			// Keep source component reference attached to cal so VTIMEZONE lookups stay intact.
+			recurringEvents[uid] = append(recurringEvents[uid], child)
 		} else {
-			inRange, err := child.IsInTimeRange(start, end)
+			inRange, err := child.veventInTimeRangeWithLoc(start, end, refLoc)
 			if err != nil {
 				return nil, err
 			}
 			if inRange {
 				cl := child.Clone()
 				stripTimezones(cl)
+				if err := accountOutput(cl); err != nil {
+					return nil, err
+				}
 				out.Add(cl)
 			}
 		}
 	}
 
+	totalRecurringInstances := 0
+	remainingScanSteps := cfg.limits.MaxRecurrenceScanSteps
 	for _, uid := range recurringOrder {
 		events := recurringEvents[uid]
-		it, err := NewEventIteratorFromEvents(events, loc, WithLimits(cfg.limits))
+		iterLimits := cfg.limits
+		if remainingScanSteps < 1 {
+			return nil, fmt.Errorf("%w: calendar expansion exceeded MaxRecurrenceScanSteps (%d)", ErrLimitExceeded, cfg.limits.MaxRecurrenceScanSteps)
+		}
+		iterLimits.MaxRecurrenceScanSteps = remainingScanSteps
+		it, err := newEventIteratorFromEvents(cal.Component, events, refLoc, WithLimits(iterLimits))
 		if err != nil {
 			if err == ErrNoInstances {
 				continue
@@ -1371,8 +1615,15 @@ func (cal *VCalendar) Expand(start, end time.Time, loc *time.Location, opts ...O
 		}
 		for it.Valid() && it.DTStart().Before(end) {
 			if it.DTEnd().After(start) {
+				totalRecurringInstances++
+				if totalRecurringInstances > cfg.limits.MaxRecurrences {
+					return nil, ErrMaxInstancesExceeded
+				}
 				ev := it.EventObject()
 				stripTimezones(ev)
+				if err := accountOutput(ev); err != nil {
+					return nil, err
+				}
 				out.Add(ev)
 			}
 			it.Next()
@@ -1380,9 +1631,44 @@ func (cal *VCalendar) Expand(start, end time.Time, loc *time.Location, opts ...O
 		if err := it.Err(); err != nil {
 			return nil, err
 		}
+		used := it.scanSteps
+		if rr, ok := it.recurIter.(*RRuleIterator); ok && rr.scanSteps > used {
+			used = rr.scanSteps
+		}
+		remainingScanSteps -= used
 	}
 
 	return out, nil
+}
+
+func estimateComponentStats(c *Component) (comps, props, estBytes int) {
+	if c == nil {
+		return 0, 0, 0
+	}
+	comps = 1
+	estBytes = len(c.Name) + 64
+	for _, child := range c.Children() {
+		switch ch := child.(type) {
+		case *Property:
+			props++
+			estBytes += len(ch.Name) + len(ch.Group) + len(ch.rawBinary) + 32
+			for _, part := range ch.parts {
+				estBytes += len(part)
+			}
+			for _, p := range ch.rawParameters() {
+				estBytes += len(p.Name) + 16
+				for _, v := range p.values {
+					estBytes += len(v)
+				}
+			}
+		case *Component:
+			sc, sp, sb := estimateComponentStats(ch)
+			comps += sc
+			props += sp
+			estBytes += sb
+		}
+	}
+	return comps, props, estBytes
 }
 
 // --- Component Time-Range & Trigger Helpers ---
@@ -1413,8 +1699,19 @@ func (c *Component) IsInTimeRange(start, end time.Time) (bool, error) {
 }
 
 func (c *Component) veventInTimeRange(start, end time.Time) (bool, error) {
+	return c.veventInTimeRangeWithLoc(start, end, start.Location())
+}
+
+func (c *Component) veventInTimeRangeWithLoc(start, end time.Time, loc *time.Location) (bool, error) {
+	if loc == nil {
+		if c.root != nil && c.root.defaultLoc != nil {
+			loc = c.root.defaultLoc
+		} else {
+			loc = time.UTC
+		}
+	}
 	if c.Has("RRULE") || c.Has("RDATE") {
-		it, err := NewEventIteratorFromEvents([]*Component{c}, start.Location(), WithLimits(c.limits))
+		it, err := newEventIteratorFromEvents(c.root, []*Component{c}, loc, WithLimits(c.limits))
 		if err != nil {
 			if err == ErrNoInstances {
 				return false, nil
@@ -1434,13 +1731,13 @@ func (c *Component) veventInTimeRange(start, end time.Time) (bool, error) {
 	if dtStartProp == nil {
 		return false, fmt.Errorf("%w: VEVENT missing DTSTART", ErrInvalidData)
 	}
-	effStart, err := dtStartProp.DateTime(start.Location())
+	effStart, err := dtStartProp.DateTime(loc)
 	if err != nil {
 		return false, err
 	}
 	var effEnd time.Time
 	if dtEndProp := c.GetProperty("DTEND"); dtEndProp != nil {
-		effEnd, err = dtEndProp.DateTime(end.Location())
+		effEnd, err = dtEndProp.DateTime(loc)
 		if err != nil {
 			return false, err
 		}

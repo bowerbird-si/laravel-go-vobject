@@ -35,8 +35,19 @@ func ReadJSON(r io.Reader, opts ...Option) (*Component, error) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	val, err := decodeOrderedJSON(dec)
+	maxTokens := cfg.limits.MaxProperties * 16
+	if maxTokens < 65536 {
+		maxTokens = 65536
+	}
+	if cfg.limits.MaxXMLTokens > 0 && cfg.limits.MaxXMLTokens < maxTokens {
+		maxTokens = cfg.limits.MaxXMLTokens
+	}
+	tokenCount := 0
+	val, err := decodeOrderedJSON(dec, &tokenCount, maxTokens)
 	if err != nil {
+		if strings.Contains(err.Error(), "JSON token count exceeds") {
+			return nil, err
+		}
 		return nil, fmt.Errorf("%w: invalid JSON: %v", ErrParse, err)
 	}
 	if _, err := dec.Token(); err != io.EOF {
@@ -55,15 +66,19 @@ type orderedJSONObject struct {
 	values map[string]any
 }
 
-func decodeOrderedJSON(dec *json.Decoder) (any, error) {
+func decodeOrderedJSON(dec *json.Decoder, tokenCount *int, maxTokens int) (any, error) {
 	tok, err := dec.Token()
 	if err != nil {
 		return nil, err
 	}
-	return decodeOrderedJSONToken(dec, tok)
+	*tokenCount++
+	if *tokenCount > maxTokens {
+		return nil, fmt.Errorf("%w: JSON token count exceeds limit (%d)", ErrLimitExceeded, maxTokens)
+	}
+	return decodeOrderedJSONToken(dec, tok, tokenCount, maxTokens)
 }
 
-func decodeOrderedJSONToken(dec *json.Decoder, tok json.Token) (any, error) {
+func decodeOrderedJSONToken(dec *json.Decoder, tok json.Token, tokenCount *int, maxTokens int) (any, error) {
 	d, isDelim := tok.(json.Delim)
 	if !isDelim {
 		return tok, nil
@@ -72,7 +87,7 @@ func decodeOrderedJSONToken(dec *json.Decoder, tok json.Token) (any, error) {
 	case '[':
 		var arr []any
 		for dec.More() {
-			v, err := decodeOrderedJSON(dec)
+			v, err := decodeOrderedJSON(dec, tokenCount, maxTokens)
 			if err != nil {
 				return nil, err
 			}
@@ -96,11 +111,15 @@ func decodeOrderedJSONToken(dec *json.Decoder, tok json.Token) (any, error) {
 			if err != nil {
 				return nil, err
 			}
+			*tokenCount++
+			if *tokenCount > maxTokens {
+				return nil, fmt.Errorf("%w: JSON token count exceeds limit (%d)", ErrLimitExceeded, maxTokens)
+			}
 			k, ok := kTok.(string)
 			if !ok {
 				return nil, fmt.Errorf("expected string key")
 			}
-			v, err := decodeOrderedJSON(dec)
+			v, err := decodeOrderedJSON(dec, tokenCount, maxTokens)
 			if err != nil {
 				return nil, err
 			}
@@ -251,7 +270,7 @@ func (p *jsonParser) populateComponent(comp *Component, arr []any, depth int) er
 				return fmt.Errorf("%w: invalid sub-component in %s", ErrParse, comp.Name)
 			}
 			subName, ok := subArr[0].(string)
-			if !ok {
+			if !ok || !isSafeMimeToken(subName) {
 				return fmt.Errorf("%w: invalid sub-component name", ErrParse)
 			}
 			if depth >= p.cfg.limits.MaxNestingDepth {
@@ -294,8 +313,14 @@ func (p *jsonParser) parseProperty(jProp []any) (*Property, error) {
 	}
 
 	basePropName := strings.ToUpper(rawName)
+	if !isSafeMimeToken(basePropName) {
+		return nil, fmt.Errorf("%w: invalid property name %q", ErrParse, rawName)
+	}
 	fullPropName := basePropName
 	valueType := strings.ToUpper(rawType)
+	if !isSafeMimeToken(valueType) {
+		return nil, fmt.Errorf("%w: invalid property value type %q", ErrParse, rawType)
+	}
 
 	if len(rawParams.keys) > p.cfg.limits.MaxParametersPerProperty {
 		return nil, fmt.Errorf("%w: property %s exceeds MaxParametersPerProperty (%d)", ErrLimitExceeded, basePropName, p.cfg.limits.MaxParametersPerProperty)
@@ -310,9 +335,15 @@ func (p *jsonParser) parseProperty(jProp []any) (*Property, error) {
 		pv := rawParams.values[pk]
 		if strings.EqualFold(pk, "group") {
 			if gs, ok := pv.(string); ok && gs != "" {
+				if !isSafeMimeToken(gs) {
+					return nil, fmt.Errorf("%w: invalid property group %q", ErrParse, gs)
+				}
 				fullPropName = gs + "." + basePropName
 			}
 			continue
+		}
+		if !isSafeMimeToken(pk) {
+			return nil, fmt.Errorf("%w: invalid parameter name %q", ErrParse, pk)
 		}
 		vals, err := jsonParamValues(pv, p.cfg.limits.MaxParameterValues)
 		if err != nil {
@@ -412,13 +443,16 @@ func (p *Property) setJSONValues(values []any) error {
 		if p.root != nil && p.root.limits.MaxBinaryBytes > 0 {
 			maxBin = p.root.limits.MaxBinaryBytes
 		}
-		if base64.StdEncoding.DecodedLen(len(s)) > maxBin {
+		if exactBase64DecodedLen(s) > maxBin {
 			return fmt.Errorf("%w: binary value exceeds MaxBinaryBytes (%d)", ErrLimitExceeded, maxBin)
 		}
 		decoded, err := base64.StdEncoding.DecodeString(s)
 		if err != nil {
 			p.rawBinary = nil
 			return nil
+		}
+		if len(decoded) > maxBin {
+			return fmt.Errorf("%w: binary value exceeds MaxBinaryBytes (%d)", ErrLimitExceeded, maxBin)
 		}
 		p.rawBinary = decoded
 		return nil
@@ -460,11 +494,17 @@ func (p *Property) setJSONValues(values []any) error {
 
 	case kindUtcOffset:
 		s := strings.ReplaceAll(jsonScalarToString(values[0]), ":", "")
+		if strings.ContainsAny(s, "\r\n") {
+			return fmt.Errorf("%w: invalid newline in %s value", ErrParse, p.Name)
+		}
 		p.parts = []string{s}
 		return nil
 
 	case kindTime:
 		s := strings.ReplaceAll(jsonScalarToString(values[0]), ":", "")
+		if strings.ContainsAny(s, "\r\n") {
+			return fmt.Errorf("%w: invalid newline in %s value", ErrParse, p.Name)
+		}
 		p.parts = []string{s}
 		return nil
 
@@ -472,6 +512,9 @@ func (p *Property) setJSONValues(values []any) error {
 		parts := make([]string, len(values))
 		for i, item := range values {
 			s := jsonScalarToString(item)
+			if strings.ContainsAny(s, "\r\n") {
+				return fmt.Errorf("%w: invalid newline in %s value", ErrParse, p.Name)
+			}
 			s = strings.ReplaceAll(s, ":", "")
 			s = strings.ReplaceAll(s, "-", "")
 			parts[i] = s
@@ -483,16 +526,25 @@ func (p *Property) setJSONValues(values []any) error {
 		parts := make([]string, len(values))
 		for i, item := range values {
 			if pair, ok := item.([]any); ok {
-				elems := make([]string, len(pair))
+				if len(pair) != 2 {
+					return fmt.Errorf("%w: PERIOD tuple must have 2 elements", ErrParse)
+				}
+				elems := make([]string, 2)
 				for j, e := range pair {
 					s := jsonScalarToString(e)
+					if strings.ContainsAny(s, "\r\n") {
+						return fmt.Errorf("%w: invalid newline in PERIOD value", ErrParse)
+					}
 					s = strings.ReplaceAll(s, ":", "")
 					s = strings.ReplaceAll(s, "-", "")
 					elems[j] = s
 				}
-				parts[i] = strings.Join(elems, "/")
+				parts[i] = elems[0] + "/" + elems[1]
 			} else {
 				s := jsonScalarToString(item)
+				if strings.ContainsAny(s, "\r\n") {
+					return fmt.Errorf("%w: invalid newline in PERIOD value", ErrParse)
+				}
 				s = strings.ReplaceAll(s, ":", "")
 				s = strings.ReplaceAll(s, "-", "")
 				parts[i] = s
@@ -520,30 +572,64 @@ func (p *Property) setJSONValues(values []any) error {
 				}
 			}
 		default:
-			return p.SetRawMimeDirValue(jsonScalarToString(values[0]))
+			s := jsonScalarToString(values[0])
+			if strings.ContainsAny(s, "\r\n") {
+				return fmt.Errorf("%w: invalid newline in RRULE value", ErrParse)
+			}
+			return p.SetRawMimeDirValue(s)
+		}
+		if len(keys) > maxParts {
+			return fmt.Errorf("%w: property %s exceeds MaxPropertyParts (%d)", ErrLimitExceeded, p.Name, maxParts)
 		}
 		order := make([]string, 0, len(keys))
 		rec := make(map[string][]string, len(keys))
+		totalRecurParts := 0
 		for _, k := range keys {
+			if !isSafeMimeToken(k) {
+				return fmt.Errorf("%w: invalid RRULE key %q", ErrParse, k)
+			}
 			ku := strings.ToUpper(k)
 			order = append(order, ku)
 			v := objMap[k]
 			switch tv := v.(type) {
 			case []any:
+				if totalRecurParts+len(tv) > maxParts {
+					return fmt.Errorf("%w: property %s exceeds MaxPropertyParts (%d)", ErrLimitExceeded, p.Name, maxParts)
+				}
 				arr := make([]string, len(tv))
 				for i, item := range tv {
-					arr[i] = strings.ToUpper(jsonScalarToString(item))
+					sv := strings.ToUpper(jsonScalarToString(item))
+					if strings.ContainsAny(sv, "\r\n;:") {
+						return fmt.Errorf("%w: invalid RRULE value in %s", ErrParse, ku)
+					}
+					arr[i] = sv
 				}
+				totalRecurParts += len(arr)
 				rec[ku] = arr
 			default:
 				s := strings.ToUpper(jsonScalarToString(tv))
+				if strings.ContainsAny(s, "\r\n;") {
+					return fmt.Errorf("%w: invalid RRULE value in %s", ErrParse, ku)
+				}
 				if ku == "UNTIL" {
 					s = strings.ReplaceAll(s, ":", "")
 					s = strings.ReplaceAll(s, "-", "")
 				}
+				if strings.ContainsRune(s, ':') {
+					return fmt.Errorf("%w: invalid RRULE value in %s", ErrParse, ku)
+				}
 				if strings.Contains(s, ",") {
-					rec[ku] = strings.Split(s, ",")
+					split := strings.Split(s, ",")
+					if totalRecurParts+len(split) > maxParts {
+						return fmt.Errorf("%w: property %s exceeds MaxPropertyParts (%d)", ErrLimitExceeded, p.Name, maxParts)
+					}
+					totalRecurParts += len(split)
+					rec[ku] = split
 				} else {
+					totalRecurParts++
+					if totalRecurParts > maxParts {
+						return fmt.Errorf("%w: property %s exceeds MaxPropertyParts (%d)", ErrLimitExceeded, p.Name, maxParts)
+					}
 					rec[ku] = []string{s}
 				}
 			}
@@ -553,26 +639,40 @@ func (p *Property) setJSONValues(values []any) error {
 		return nil
 
 	default:
+		nonTextKind := p.kind != kindText && p.kind != kindFlatText && p.kind != kindUnknown && p.kind != kindVCardPhoneNumber
 		// Structured text array (e.g. ["Doe", "John", "", "", ""]) or multi-value list.
 		if len(values) == 1 {
 			if arr, ok := values[0].([]any); ok {
 				if len(arr) > maxParts {
 					return fmt.Errorf("%w: property %s exceeds MaxPropertyParts (%d)", ErrLimitExceeded, p.Name, maxParts)
 				}
+				totalParts := len(arr)
 				parts := make([]string, len(arr))
 				for i, item := range arr {
 					if sub, isSub := item.([]any); isSub {
+						totalParts += len(sub)
+						if totalParts > maxParts {
+							return fmt.Errorf("%w: property %s exceeds MaxPropertyParts (%d)", ErrLimitExceeded, p.Name, maxParts)
+						}
 						if p.subParts == nil {
 							p.subParts = make(map[int][]string)
 						}
 						subStrs := make([]string, len(sub))
 						for j, s := range sub {
-							subStrs[j] = jsonScalarToString(s)
+							sv := jsonScalarToString(s)
+							if nonTextKind && strings.ContainsAny(sv, "\r\n") {
+								return fmt.Errorf("%w: invalid newline in %s value", ErrParse, p.Name)
+							}
+							subStrs[j] = sv
 						}
 						p.subParts[i] = subStrs
 						parts[i] = strings.Join(subStrs, ",")
 					} else {
-						parts[i] = jsonScalarToString(item)
+						sv := jsonScalarToString(item)
+						if nonTextKind && strings.ContainsAny(sv, "\r\n") {
+							return fmt.Errorf("%w: invalid newline in %s value", ErrParse, p.Name)
+						}
+						parts[i] = sv
 					}
 				}
 				p.parts = parts
@@ -581,7 +681,11 @@ func (p *Property) setJSONValues(values []any) error {
 		}
 		parts := make([]string, len(values))
 		for i, item := range values {
-			parts[i] = jsonScalarToString(item)
+			sv := jsonScalarToString(item)
+			if nonTextKind && strings.ContainsAny(sv, "\r\n") {
+				return fmt.Errorf("%w: invalid newline in %s value", ErrParse, p.Name)
+			}
+			parts[i] = sv
 		}
 		p.parts = parts
 		return nil

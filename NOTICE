@@ -73,7 +73,7 @@ are permitted provided that the following conditions are met:
 --------------------------------------------------------------------------------
 Unicode CLDR (Windows timezone mappings, territory="001")
 https://github.com/unicode-org/cldr
-Source: common/supplemental/windowsZones.xml (via sabre/vobject 5.0.0 lib/timezonedata/windowszones.php)
+Source: common/supplemental/windowsZones.xml (snapshot updated 2020-12-13T17:38:12+05:45, via sabre/vobject 5.0.0 lib/timezonedata/windowszones.php)
 Licence: Unicode-DFS-2016 (see LICENSES/Unicode-DFS-2016.txt)
 
 UNICODE, INC. LICENSE AGREEMENT - DATA FILES AND SOFTWARE

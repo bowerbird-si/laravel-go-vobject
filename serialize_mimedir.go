@@ -87,10 +87,10 @@ func (p *Property) Serialize() string {
 
 	var b strings.Builder
 	if p.Group != "" {
-		b.WriteString(p.Group)
+		b.WriteString(sanitizeMimeToken(p.Group))
 		b.WriteByte('.')
 	}
-	b.WriteString(p.Name)
+	b.WriteString(sanitizeMimeToken(p.Name))
 	for _, param := range p.Parameters() {
 		b.WriteByte(';')
 		b.WriteString(param.Serialize())
@@ -121,10 +121,10 @@ func (p *Property) serializeVCard21Text() string {
 
 	var header strings.Builder
 	if p.Group != "" {
-		header.WriteString(p.Group)
+		header.WriteString(sanitizeMimeToken(p.Group))
 		header.WriteByte('.')
 	}
-	header.WriteString(p.Name)
+	header.WriteString(sanitizeMimeToken(p.Name))
 	for _, param := range p.Parameters() {
 		if strings.EqualFold(param.Value(), "QUOTED-PRINTABLE") {
 			continue
@@ -133,7 +133,7 @@ func (p *Property) serializeVCard21Text() string {
 		header.WriteString(param.Serialize())
 	}
 
-	if strings.ContainsRune(val, '\n') {
+	if strings.ContainsAny(val, "\r\n") {
 		header.WriteString(";ENCODING=QUOTED-PRINTABLE:")
 		out := header.String()
 		lastLine := out
@@ -179,7 +179,7 @@ func (p *Parameter) Serialize() string {
 		return strings.Join(parts, ";")
 	}
 	var b strings.Builder
-	b.WriteString(p.Name)
+	b.WriteString(sanitizeMimeToken(p.Name))
 	b.WriteByte('=')
 	for i, item := range parts {
 		if i > 0 {
@@ -191,6 +191,11 @@ func (p *Parameter) Serialize() string {
 				switch item[j] {
 				case '^':
 					b.WriteString("^^")
+				case '\r':
+					if j+1 < len(item) && item[j+1] == '\n' {
+						j++
+					}
+					b.WriteString("^n")
 				case '\n':
 					b.WriteString("^n")
 				case '"':
@@ -210,9 +215,36 @@ func (p *Parameter) Serialize() string {
 func needsParamQuoting(s string) bool {
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
-		case '\n', '"', ':', ';', '^', ',', '+':
+		case '\r', '\n', '"', ':', ';', '^', ',', '+':
 			return true
 		}
 	}
 	return false
+}
+
+func sanitizeMimeToken(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '\r' || c == '\n' || c == ':' || c == ';' {
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+func stripCRLF(s string) string {
+	if !strings.ContainsAny(s, "\r\n") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\r' || s[i] == '\n' {
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }

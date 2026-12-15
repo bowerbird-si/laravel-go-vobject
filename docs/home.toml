@@ -8,7 +8,7 @@ text = "Round-trip MIME Dir (.ics/.vcf), JSON (RFC 7265/7095), and XML (RFC 6321
 
 [[feature]]
 title = "Validation, repair, and vCard conversion"
-text = "Validate against RFC 5545, RFC 6350, CalDAV, and CardDAV profiles with automatic repair and full vCard 2.1, 3.0, and 4.0 conversion."
+text = "Validate against RFC 5545, RFC 6350, CalDAV, and CardDAV profiles with automatic repair and convert vCard 2.1, 3.0, or 4.0 to 3.0 or 4.0."
 
 [[feature]]
 title = "Recurrence expansion and timezones"

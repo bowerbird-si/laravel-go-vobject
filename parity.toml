@@ -30,8 +30,18 @@ upstream = "Reader::read and Parser\\MimeDir::parse (iCalendar 2.0, vCard 2.1/3.
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceMimeDir",
   "testdata/conformance/cases/mimedir.json#mimedir-ical-basic-roundtrip",
+  "testdata/conformance/cases/mimedir.json#mimedir-utf8-bom-and-folding",
+  "testdata/conformance/cases/mimedir.json#mimedir-vcard21-nameless-qp-charset",
+  "testdata/conformance/cases/mimedir.json#mimedir-forgiving-prop-names",
+  "testdata/conformance/cases/mimedir.json#mimedir-ignore-invalid-lines",
+  "testdata/conformance/cases/mimedir.json#mimedir-eof-autoclose-root",
+  "testdata/conformance/cases/mimedir.json#mimedir-error-invalid-root",
+  "testdata/conformance/cases/mimedir.json#mimedir-error-nested-same-root",
+  "testdata/conformance/cases/mimedir.json#mimedir-error-mismatched-end",
+  "testdata/conformance/cases/mimedir.json#mimedir-error-nested-eof",
+  "testdata/conformance/cases/mimedir.json#mimedir-error-invalid-line-strict",
+  "gate_regression_test.go::TestMimeDirStrictSingleQPAndDuplicateRequiredValidation",
 ]
 
 [[ability]]
@@ -40,8 +50,8 @@ upstream = "Writer::write, Component::serialize, Property::serialize, Parameter:
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceMimeDir",
   "testdata/conformance/cases/mimedir.json#mimedir-canonical-sort-order",
+  "vobject_test.go::TestMimeDirParseAndSerializeRoundTrip",
 ]
 
 [[ability]]
@@ -50,8 +60,9 @@ upstream = "Parser\\MimeDir::unescapeValue"
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceMimeDir",
-  "vobject_test.go::TestMimeDirParseAndSerializeRoundTrip",
+  "testdata/conformance/cases/mimedir.json#mimedir-unescape-semicolon",
+  "testdata/conformance/cases/mimedir.json#mimedir-unescape-comma",
+  "testdata/conformance/cases/mimedir.json#mimedir-unescape-empty-delim",
 ]
 
 # ---------------------------------------------------------------------------
@@ -64,8 +75,8 @@ upstream = "Document::create, createComponent, createProperty, getDocumentType, 
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceMimeDir",
-  "vobject_test.go::TestMimeDirParseAndSerializeRoundTrip",
+  "testdata/conformance/cases/mimedir.json#mimedir-vcard-value-types",
+  "gate_regression_test.go::TestDocumentCreateAPI",
 ]
 
 [[ability]]
@@ -74,8 +85,8 @@ upstream = "Component::add, remove, children, getComponents, select (case-insens
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceMimeDir",
-  "vobject_test.go::TestMimeDirVCard21BareParamsQuotedPrintableAndCharset",
+  "testdata/conformance/cases/mimedir.json#mimedir-vcard30-groups-and-select",
+  "gate_regression_test.go::TestDocumentCreateAPI",
 ]
 
 [[ability]]
@@ -84,7 +95,7 @@ upstream = "Property value types (Text, FlatText, Binary, Boolean, FloatValue, I
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceMimeDir",
+  "testdata/conformance/cases/mimedir.json#mimedir-property-value-types",
   "formats_test.go::TestJCalRoundTrip",
 ]
 
@@ -94,8 +105,8 @@ upstream = "Parameter::guessParameterNameByValue, getValue, getParts, setValue, 
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceMimeDir",
   "testdata/conformance/cases/mimedir.json#mimedir-rfc6868-params",
+  "testdata/conformance/cases/mimedir.json#mimedir-parameter-guess-names",
 ]
 
 # ---------------------------------------------------------------------------
@@ -108,8 +119,11 @@ upstream = "Reader::readJson and Parser\\Json::parse (jCal and jCard)"
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceJCalJCard",
-  "formats_test.go::TestJCalRoundTrip",
+  "testdata/conformance/cases/jcal_jcard.json#jcal-read-and-roundtrip",
+  "testdata/conformance/cases/jcal_jcard.json#jcard-read-and-roundtrip",
+  "testdata/conformance/cases/jcal_jcard.json#jcal-read-error-invalid-root",
+  "testdata/conformance/cases/jcal_jcard.json#jcal-read-error-empty",
+  "gate_regression_test.go::TestCrossFormatInjectionAndXMLHardening",
 ]
 
 [[ability]]
@@ -118,7 +132,9 @@ upstream = "Writer::writeJson and Node::jsonSerialize (jCal and jCard)"
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceJCalJCard",
+  "testdata/conformance/cases/jcal_jcard.json#jcal-write-event-full",
+  "testdata/conformance/cases/jcal_jcard.json#jcal-write-allday-and-floating",
+  "testdata/conformance/cases/jcal_jcard.json#jcard-write-vcard40-groups",
   "formats_test.go::TestJCardRoundTrip",
 ]
 
@@ -132,8 +148,11 @@ upstream = "Reader::readXML and Parser\\XML::parse (xCal and xCard)"
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceXCalXCard",
-  "formats_test.go::TestXCalAndXCardRoundTrip",
+  "testdata/conformance/cases/xcal_xcard.json#xcal-read-and-roundtrip",
+  "testdata/conformance/cases/xcal_xcard.json#xcard-read-group-and-foreign-xml",
+  "testdata/conformance/cases/xcal_xcard.json#xcal-read-error-unsupported-ns",
+  "testdata/conformance/cases/xcal_xcard.json#xcal-read-error-malformed",
+  "gate_regression_test.go::TestCrossFormatInjectionAndXMLHardening",
 ]
 
 [[ability]]
@@ -142,8 +161,9 @@ upstream = "Writer::writeXml and Node::xmlSerialize (xCal and xCard)"
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceXCalXCard",
-  "formats_test.go::TestXCalAndXCardRoundTrip",
+  "testdata/conformance/cases/xcal_xcard.json#xcal-write-event-full",
+  "testdata/conformance/cases/xcal_xcard.json#xcard-write-vcard40-structured",
+  "gate_regression_test.go::TestCrossFormatInjectionAndXMLHardening",
 ]
 
 # ---------------------------------------------------------------------------
@@ -156,8 +176,14 @@ upstream = "VCalendar::validate and iCalendar component/property validation rule
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceValidate",
-  "validate_convert_test.go::TestValidateVCalendarCalDAVProfile",
+  "testdata/conformance/cases/validate.json#validate-ical-valid",
+  "testdata/conformance/cases/validate.json#validate-ical-missing-required-repair",
+  "testdata/conformance/cases/validate.json#validate-ical-wrong-version-and-empty",
+  "testdata/conformance/cases/validate.json#validate-ical-caldav-violations",
+  "testdata/conformance/cases/validate.json#validate-ical-duplicate-master-and-vavail",
+  "testdata/conformance/cases/validate.json#validate-ical-bad-datetime-and-rrule-repair",
+  "testdata/conformance/cases/validate.json#validate-ical-rrule-missing-freq-repair",
+  "gate_regression_test.go::TestMimeDirStrictSingleQPAndDuplicateRequiredValidation",
 ]
 
 [[ability]]
@@ -166,8 +192,14 @@ upstream = "VCard::validate and vCard property validation rules, REPAIR, and PRO
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceValidate",
-  "validate_convert_test.go::TestValidateAndRepairVCard",
+  "testdata/conformance/cases/validate.json#validate-vcard-valid-40",
+  "testdata/conformance/cases/validate.json#validate-vcard-carddav-21-and-missing-uid",
+  "testdata/conformance/cases/validate.json#validate-vcard-repair-fn-from-n-and-pad-adr",
+  "testdata/conformance/cases/validate.json#validate-vcard-repair-fn-from-org",
+  "testdata/conformance/cases/validate.json#validate-vcard-repair-fn-from-email",
+  "testdata/conformance/cases/validate.json#validate-vcard-bad-version-encoding-bday-propname-repair",
+  "testdata/conformance/cases/validate.json#validate-vcard40-encoding-forbidden",
+  "testdata/conformance/cases/validate.json#validate-vcard-control-char-repair",
 ]
 
 # ---------------------------------------------------------------------------
@@ -180,8 +212,14 @@ upstream = "VCard::convert and VCardConverter::convert (vCard 2.1/3.0/4.0 conver
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceVCardConvert",
-  "validate_convert_test.go::TestVCardConvert30To40AndBack",
+  "testdata/conformance/cases/vcard_convert.json#vcard-convert-30-to-40-full",
+  "testdata/conformance/cases/vcard_convert.json#vcard-convert-40-to-30-full",
+  "testdata/conformance/cases/vcard_convert.json#vcard-convert-40-to-30-kind-org-and-individual",
+  "testdata/conformance/cases/vcard_convert.json#vcard-convert-21-to-40",
+  "testdata/conformance/cases/vcard_convert.json#vcard-convert-21-to-30",
+  "testdata/conformance/cases/vcard_convert.json#vcard-convert-same-version-noop",
+  "testdata/conformance/cases/vcard_convert.json#vcard-convert-error-target-21",
+  "gate_regression_test.go::TestVCardConverterAnniversarySubPartsAndLimits",
 ]
 
 [[ability]]
@@ -190,8 +228,7 @@ upstream = "VCard::preferred, getByType, getByTypes"
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceVCardConvert",
-  "vobject_test.go::TestMimeDirVCard21BareParamsQuotedPrintableAndCharset",
+  "testdata/conformance/cases/vcard_convert.json#vcard-lookup-preferred-and-types",
 ]
 
 # ---------------------------------------------------------------------------
@@ -204,8 +241,17 @@ upstream = "DateTimeParser::parseDateTime, parseDate, parseDuration, parseDurati
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceDateTimeTZ",
-  "recur_services_test.go::TestDateTimeParserAndTimeZoneUtil",
+  "testdata/conformance/cases/datetime_tz.json#dt-parse-ical-datetime-utc",
+  "testdata/conformance/cases/datetime_tz.json#dt-parse-ical-datetime-tz",
+  "testdata/conformance/cases/datetime_tz.json#dt-parse-ical-date",
+  "testdata/conformance/cases/datetime_tz.json#dt-parse-ical-duration-positive",
+  "testdata/conformance/cases/datetime_tz.json#dt-parse-ical-duration-negative",
+  "testdata/conformance/cases/datetime_tz.json#dt-parse-ical-duration-zero",
+  "testdata/conformance/cases/datetime_tz.json#dt-parse-ical-invalid",
+  "testdata/conformance/cases/datetime_tz.json#dt-parse-vcard-datetime-variants",
+  "testdata/conformance/cases/datetime_tz.json#dt-parse-vcard-time-variants",
+  "testdata/conformance/cases/datetime_tz.json#dt-parse-vcard-date-and-or-time",
+  "gate_regression_test.go::TestRecurrenceSecondlyMinutelyAndOverflowGuards",
 ]
 
 [[ability]]
@@ -214,8 +260,10 @@ upstream = "TimeZoneUtil::getTimeZone, VTimeZone::getTimeZone, Windows/Exchange/
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceDateTimeTZ",
-  "recur_services_test.go::TestDateTimeParserAndTimeZoneUtil",
+  "testdata/conformance/cases/datetime_tz.json#tz-resolve-known-maps",
+  "testdata/conformance/cases/datetime_tz.json#tz-resolve-vtimezone-guessers",
+  "testdata/conformance/cases/datetime_tz.json#tz-resolve-unknown-fail",
+  "gate_regression_test.go::TestCrossFormatInjectionAndXMLHardening",
 ]
 
 # ---------------------------------------------------------------------------
@@ -228,8 +276,23 @@ upstream = "Recur\\RRuleIterator (FREQ, INTERVAL, COUNT, UNTIL, BYDAY, BYHOUR, B
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceRecur",
-  "recur_services_test.go::TestRRuleIteratorAndExpand",
+  "testdata/conformance/cases/recur.json#rrule-daily-count-interval",
+  "testdata/conformance/cases/recur.json#rrule-daily-byday-bymonth-until",
+  "testdata/conformance/cases/recur.json#rrule-daily-byhour",
+  "testdata/conformance/cases/recur.json#rrule-until-before-start-clamped",
+  "testdata/conformance/cases/recur.json#rrule-hourly-dst-jump",
+  "testdata/conformance/cases/recur.json#rrule-weekly-byday-wkst-interval",
+  "testdata/conformance/cases/recur.json#rrule-monthly-day31-skip-short",
+  "testdata/conformance/cases/recur.json#rrule-monthly-byday-ordinals-and-neg",
+  "testdata/conformance/cases/recur.json#rrule-monthly-bymonthday-and-bysetpos",
+  "testdata/conformance/cases/recur.json#rrule-monthly-bymonthday-neg",
+  "testdata/conformance/cases/recur.json#rrule-yearly-leap-day",
+  "testdata/conformance/cases/recur.json#rrule-yearly-bymonth-byday",
+  "testdata/conformance/cases/recur.json#rrule-yearly-byweekno",
+  "testdata/conformance/cases/recur.json#rrule-yearly-byyearday",
+  "testdata/conformance/cases/recur.json#rrule-fastforward-and-infinite",
+  "testdata/conformance/cases/recur.json#rrule-invalid-errors",
+  "gate_regression_test.go::TestRecurrenceSecondlyMinutelyAndOverflowGuards",
 ]
 
 [[ability]]
@@ -238,7 +301,7 @@ upstream = "Recur\\RDateIterator (RDATE iteration, fastForward, isInfinite)"
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceRecur",
+  "testdata/conformance/cases/recur.json#rdate-iterator-basic",
 ]
 
 [[ability]]
@@ -247,8 +310,9 @@ upstream = "Recur\\EventIterator (master + RRULE/RDATE + EXDATE + RECURRENCE-ID 
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceRecur",
-  "recur_services_test.go::TestRRuleIteratorAndExpand",
+  "testdata/conformance/cases/recur.json#event-iterator-exdate-and-override",
+  "testdata/conformance/cases/recur.json#event-iterator-all-excluded-no-instances",
+  "gate_regression_test.go::TestRecurrenceSecondlyMinutelyAndOverflowGuards",
 ]
 
 [[ability]]
@@ -257,8 +321,8 @@ upstream = "VCalendar::expand (UTC-normalized recurrence expansion within a time
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceRecur",
-  "recur_services_test.go::TestRRuleIteratorAndExpand",
+  "testdata/conformance/cases/recur.json#vcalendar-expand-tz-and-overrides",
+  "gate_regression_test.go::TestExpandCustomVTimeZoneAndFloatingDefaultLocation",
 ]
 
 [[ability]]
@@ -267,8 +331,7 @@ upstream = "VCalendar::getBaseComponents, getBaseComponent, getByUID; isInTimeRa
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceRecur",
-  "recur_services_test.go::TestITipBrokerAndBirthdayCalendar",
+  "testdata/conformance/cases/recur.json#vcalendar-queries-and-time-ranges",
 ]
 
 # ---------------------------------------------------------------------------
@@ -281,8 +344,9 @@ upstream = "FreeBusyData and FreeBusyGenerator (VEVENT, VFREEBUSY, VAVAILABILITY
 status = "covered"
 core = true
 tests = [
-  "conformance_test.go::TestConformanceGeneratorsSplittersITip",
-  "recur_services_test.go::TestFreeBusyGenerator",
+  "testdata/conformance/cases/generators_splitters_itip.json#freebusy-data-merge-and-split",
+  "testdata/conformance/cases/generators_splitters_itip.json#freebusy-generator-events-and-availability",
+  "gate_regression_test.go::TestFreeBusyRDateOverridesAndOperationBudgets",
 ]
 
 [[ability]]
@@ -291,8 +355,8 @@ upstream = "BirthdayCalendarGenerator (vCard BDAY to VCALENDAR)"
 status = "covered"
 core = false
 tests = [
-  "conformance_test.go::TestConformanceGeneratorsSplittersITip",
-  "recur_services_test.go::TestITipBrokerAndBirthdayCalendar",
+  "testdata/conformance/cases/generators_splitters_itip.json#birthday-generator-cards",
+  "gate_regression_test.go::TestITipReplyMaterializeOverrideAndHardening",
 ]
 
 [[ability]]
@@ -301,8 +365,8 @@ upstream = "Splitter\\ICalendar (split multi-UID VCALENDAR preserving VTIMEZONE)
 status = "covered"
 core = false
 tests = [
-  "conformance_test.go::TestConformanceGeneratorsSplittersITip",
-  "recur_services_test.go::TestSplitters",
+  "testdata/conformance/cases/generators_splitters_itip.json#splitter-icalendar-multi-uid",
+  "gate_regression_test.go::TestITipReplyMaterializeOverrideAndHardening",
 ]
 
 [[ability]]
@@ -311,8 +375,8 @@ upstream = "Splitter\\VCard (split multi-VCARD stream)"
 status = "covered"
 core = false
 tests = [
-  "conformance_test.go::TestConformanceGeneratorsSplittersITip",
-  "recur_services_test.go::TestSplitters",
+  "testdata/conformance/cases/generators_splitters_itip.json#splitter-vcard-multi",
+  "gate_regression_test.go::TestMimeDirStrictSingleQPAndDuplicateRequiredValidation",
 ]
 
 [[ability]]
@@ -321,7 +385,7 @@ upstream = "StringUtil::isUTF8, convertToUTF8; UUIDUtil::getUUID, validateUUID"
 status = "covered"
 core = false
 tests = [
-  "conformance_test.go::TestConformanceGeneratorsSplittersITip",
+  "testdata/conformance/cases/generators_splitters_itip.json#util-string-utf8-and-uuid",
   "vobject_test.go::TestStringUtilAndUUID",
 ]
 
@@ -331,8 +395,8 @@ upstream = "ITip\\Broker::processMessage (REQUEST, CANCEL, REPLY) and ITip\\Mess
 status = "covered"
 core = false
 tests = [
-  "conformance_test.go::TestConformanceGeneratorsSplittersITip",
-  "recur_services_test.go::TestITipBrokerAndBirthdayCalendar",
+  "testdata/conformance/cases/generators_splitters_itip.json#itip-process-message-request-cancel-reply",
+  "gate_regression_test.go::TestITipReplyMaterializeOverrideAndHardening",
 ]
 
 [[ability]]
@@ -341,7 +405,9 @@ upstream = "ITip\\Broker::parseEvent (organizer REQUEST/CANCEL, attendee REPLY, 
 status = "covered"
 core = false
 tests = [
-  "conformance_test.go::TestConformanceGeneratorsSplittersITip",
+  "testdata/conformance/cases/generators_splitters_itip.json#itip-parse-event-organizer-invite-and-update",
+  "testdata/conformance/cases/generators_splitters_itip.json#itip-parse-event-organizer-delete",
+  "testdata/conformance/cases/generators_splitters_itip.json#itip-parse-event-attendee-reply",
   "recur_services_test.go::TestITipBrokerAndBirthdayCalendar",
 ]
 
@@ -375,4 +441,4 @@ id = "settings.global_state"
 upstream = "Settings static globals ($minDate, $maxDate, $maxRecurrences) and TimeZoneUtil static global registration"
 status = "diverged"
 core = false
-reason = "Global mutable static state is replaced by explicit per-call Option values (WithLimits, WithDefaultLocation, WithClock) so concurrent callers remain isolated and safe by default."
+reason = "Global mutable static state is replaced by immutable DefaultMinDate()/DefaultMaxDate() helpers and explicit per-call Option values (WithLimits, WithDefaultLocation, WithClock) so concurrent callers remain isolated and safe by default."

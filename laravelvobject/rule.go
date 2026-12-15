@@ -77,10 +77,11 @@ func (r ValidationRule) Strict() ValidationRule {
 
 // Profile runs doc.Validate(profile) (for example vobject.ValidateProfileCalDAV
 // or vobject.ValidateProfileCardDAV) after parsing and rejects documents with
-// any LevelError finding.
+// any LevelError finding. ValidateRepair is stripped because upload validation
+// inspects the submitted bytes without rewriting the stored file.
 func (r ValidationRule) Profile(profile vobject.ValidateOption) ValidationRule {
 	r.validateDoc = true
-	r.profile = profile
+	r.profile = profile &^ vobject.ValidateRepair
 	return r
 }
 
@@ -301,6 +302,9 @@ func (r ValidationRule) checkUpload(u *web.Upload, limits vobject.Limits, parseO
 }
 
 func (r ValidationRule) checkStream(src io.Reader, limits vobject.Limits, parseOpts vobject.ParseOption) bool {
+	// Require one complete document with an explicit closing END: marker and no
+	// trailing non-whitespace bytes, consuming up to MaxInputBytes+1 bytes.
+	parseOpts |= vobject.OptionStrictSingle
 	doc, err := vobject.Read(src, vobject.WithLimits(limits), vobject.WithParseOptions(parseOpts))
 	if err != nil || doc == nil {
 		return false
@@ -335,8 +339,9 @@ func (r ValidationRule) checkStream(src io.Reader, limits vobject.Limits, parseO
 	}
 
 	if r.validateDoc {
-		for _, m := range doc.Validate(r.profile) {
-			if m.Level == vobject.LevelError {
+		profile := r.profile &^ vobject.ValidateRepair
+		for _, m := range doc.Validate(profile) {
+			if m.Level == vobject.LevelError || m.Level == vobject.LevelRepaired {
 				return false
 			}
 		}

@@ -3,6 +3,7 @@
 package vobject
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ type BirthdayCalendarGenerator struct {
 	objects []*VCard
 	format  string
 	cfg     options
+	initErr error
 }
 
 // NewBirthdayCalendarGenerator creates a BirthdayCalendarGenerator with the
@@ -29,11 +31,12 @@ type BirthdayCalendarGenerator struct {
 //
 // PHP equivalent: new Sabre\VObject\BirthdayCalendarGenerator($objects).
 func NewBirthdayCalendarGenerator(objects []*VCard, opts ...Option) *BirthdayCalendarGenerator {
-	cfg, _ := resolveOptions(opts)
+	cfg, err := resolveOptions(opts)
 	return &BirthdayCalendarGenerator{
 		objects: append([]*VCard(nil), objects...),
 		format:  "%s's Birthday",
 		cfg:     cfg,
+		initErr: err,
 	}
 }
 
@@ -51,6 +54,9 @@ func (g *BirthdayCalendarGenerator) SetObjects(objects ...*VCard) {
 
 // AddObjectStrings parses raw vCard strings and adds them to the generator.
 func (g *BirthdayCalendarGenerator) AddObjectStrings(inputs ...string) error {
+	if g.initErr != nil {
+		return g.initErr
+	}
 	for _, s := range inputs {
 		card, err := ReadVCard(strings.NewReader(s), WithLimits(g.cfg.limits))
 		if err != nil {
@@ -66,6 +72,9 @@ func (g *BirthdayCalendarGenerator) AddObjectStrings(inputs ...string) error {
 //
 // PHP equivalent: Sabre\VObject\BirthdayCalendarGenerator::getResult.
 func (g *BirthdayCalendarGenerator) Result() (*VCalendar, error) {
+	if g.initErr != nil {
+		return nil, g.initErr
+	}
 	cal := NewVCalendar(
 		WithLimits(g.cfg.limits),
 		WithClock(g.cfg.clock),
@@ -84,6 +93,9 @@ func (g *BirthdayCalendarGenerator) Result() (*VCalendar, error) {
 
 		card, err := orig.Convert(VCard40)
 		if err != nil {
+			if errors.Is(err, ErrLimitExceeded) {
+				return nil, err
+			}
 			continue
 		}
 		fnProp := card.GetProperty("FN")

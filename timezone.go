@@ -151,10 +151,18 @@ func findFromTimezoneMap(tzid string) *time.Location {
 }
 
 // loadSafeLocation validates that name is a safe IANA timezone identifier
-// (rejecting "Local", empty strings, path traversal, and non-IANA bytes) before
-// delegating to time.LoadLocation.
+// (rejecting host-local aliases such as "Local", "localtime", and "posixrules",
+// empty strings, path traversal, and non-IANA bytes) before delegating to
+// time.LoadLocation.
 func loadSafeLocation(name string) *time.Location {
-	if name == "" || name == "Local" || strings.HasPrefix(name, "/") || strings.Contains(name, "..") {
+	if name == "" || strings.HasPrefix(name, "/") || strings.Contains(name, "..") {
+		return nil
+	}
+	if strings.EqualFold(name, "local") || strings.EqualFold(name, "localtime") || strings.EqualFold(name, "posixrules") {
+		return nil
+	}
+	lower := strings.ToLower(name)
+	if strings.HasPrefix(lower, "posix/") || strings.HasPrefix(lower, "right/") {
 		return nil
 	}
 	for i := 0; i < len(name); i++ {

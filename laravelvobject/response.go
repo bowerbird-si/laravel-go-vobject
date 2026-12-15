@@ -116,12 +116,29 @@ func (s *Service) CalendarResponse(cal *vobject.VCalendar, opts ...ResponseOptio
 		if err := syncMethodProperty(target, cfg.method); err != nil {
 			return nil, err
 		}
+	} else {
+		derived, err := deriveMethodProperty(target)
+		if err != nil {
+			return nil, err
+		}
+		cfg.method = derived
 	}
 	ct := ContentTypeICalendar
 	if cfg.method != "" {
 		ct += "; method=" + cfg.method
 	}
 	return buildResponse([]byte(target.Serialize()), ct, cfg, defaultCalendarFilename), nil
+}
+
+func deriveMethodProperty(comp *vobject.Component) (string, error) {
+	methods := comp.SelectProperties("METHOD")
+	if len(methods) == 0 {
+		return "", nil
+	}
+	if len(methods) > 1 {
+		return "", fmt.Errorf("%w: calendar contains multiple METHOD properties", vobject.ErrInvalidArgument)
+	}
+	return normalizeMethod(methods[0].Value())
 }
 
 // CalendarDownload renders cal as a file download using the service's defaults.

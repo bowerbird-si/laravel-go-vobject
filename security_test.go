@@ -108,9 +108,9 @@ func TestSecurityLimitsJSONXMLAndRecurrence(t *testing.T) {
 	})
 
 	t.Run("unsatisfiable RRULE bounded by MaxRecurrenceScanSteps", func(t *testing.T) {
-		// BYHOUR=99 can never match: must terminate via MaxRecurrenceScanSteps rather than hanging.
+		// Feb 30 never exists: must terminate via MaxRecurrenceScanSteps rather than hanging.
 		it, err := vobject.NewRRuleIterator(
-			"FREQ=DAILY;BYHOUR=99",
+			"FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30",
 			time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 			vobject.WithLimits(vobject.Limits{MaxRecurrenceScanSteps: 500}),
 		)

@@ -124,10 +124,14 @@ func (p *MimeDirParser) Parse() (*Component, error) {
 	}
 	p.componentCount = 1
 
+	strictSingle := (p.cfg.parseOptions & OptionStrictSingle) != 0
 	for {
 		line, err = p.readLine()
 		if err != nil {
 			if err == ErrEOF {
+				if strictSingle {
+					return nil, fmt.Errorf("%w: unexpected EOF before END:%s", ErrParse, p.root.Name)
+				}
 				// Sabre tolerates premature EOF at root component level.
 				line = "END:" + p.root.Name
 			} else {
@@ -150,6 +154,17 @@ func (p *MimeDirParser) Parse() (*Component, error) {
 	if endName != p.root.Name {
 		return nil, fmt.Errorf("%w: Invalid MimeDir file. expected: \"END:%s\" got: \"END:%s\"", ErrParse, p.root.Name, endName)
 	}
+	if strictSingle {
+		// Consume the rest of the stream under MaxInputBytes and reject any
+		// trailing non-whitespace content.
+		extra, err := p.readLine()
+		if err == nil {
+			return nil, fmt.Errorf("%w: unexpected trailing data after END:%s: %q", ErrParse, p.root.Name, extra)
+		}
+		if err != ErrEOF {
+			return nil, err
+		}
+	}
 	return p.root, nil
 }
 
@@ -171,6 +186,9 @@ func (p *MimeDirParser) parseLine(line string, depth int) (Node, error) {
 		for {
 			subLine, err := p.readLine()
 			if err != nil {
+				if err == ErrEOF {
+					return nil, fmt.Errorf("%w: unexpected EOF inside component %s", ErrParse, comp.Name)
+				}
 				return nil, err
 			}
 			if len(subLine) >= 4 && strings.EqualFold(subLine[:4], "END:") {
@@ -539,7 +557,9 @@ func (p *MimeDirParser) readProperty(line string) (*Property, error) {
 		if err != nil {
 			return nil, err
 		}
-		prop.SetQuotedPrintableValue(qpVal)
+		if err := prop.setQuotedPrintableValueBounded(qpVal); err != nil {
+			return nil, err
+		}
 		return prop, nil
 	}
 
@@ -585,17 +605,25 @@ func (p *MimeDirParser) extractQuotedPrintableValue() (string, error) {
 	// whose continuation lines do not start with space/tab).
 	if (p.cfg.parseOptions & OptionForgiving) != 0 {
 		maxUnfolded := p.cfg.limits.MaxUnfoldedPropertyBytes
-		for strings.HasSuffix(val, "=") && p.hasLineBuffer {
-			if _, err := p.readLine(); err != nil {
-				if err == ErrEOF {
-					break
+		if strings.HasSuffix(val, "=") && p.hasLineBuffer {
+			var b strings.Builder
+			b.WriteString(val)
+			endsWithEq := true
+			for endsWithEq && p.hasLineBuffer {
+				if _, err := p.readLine(); err != nil {
+					if err == ErrEOF {
+						break
+					}
+					return "", err
 				}
-				return "", err
+				if b.Len()+1+len(p.rawLine) > maxUnfolded {
+					return "", fmt.Errorf("%w: quoted-printable value exceeds MaxUnfoldedPropertyBytes (%d)", ErrLimitExceeded, maxUnfolded)
+				}
+				b.WriteByte('\n')
+				b.WriteString(p.rawLine)
+				endsWithEq = strings.HasSuffix(p.rawLine, "=")
 			}
-			if len(val)+1+len(p.rawLine) > maxUnfolded {
-				return "", fmt.Errorf("%w: quoted-printable value exceeds MaxUnfoldedPropertyBytes (%d)", ErrLimitExceeded, maxUnfolded)
-			}
-			val += "\n" + p.rawLine
+			return b.String(), nil
 		}
 	}
 	return val, nil

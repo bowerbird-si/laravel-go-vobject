@@ -838,6 +838,85 @@ func UnescapeMimeDirValue(input, delimiter string) []string {
 	return out
 }
 
+func unescapeMimeDirValueBounded(input, delimiter string, maxParts int) ([]string, error) {
+	if delimiter == "" {
+		return []string{unescapeSingle(input)}, nil
+	}
+	delim := delimiter[0]
+	var out []string
+	var cur strings.Builder
+	for i := 0; i < len(input); i++ {
+		c := input[i]
+		if c == '\\' && i+1 < len(input) {
+			switch input[i+1] {
+			case '\\':
+				cur.WriteByte('\\')
+				i++
+				continue
+			case 'n', 'N':
+				cur.WriteByte('\n')
+				i++
+				continue
+			case ';':
+				cur.WriteByte(';')
+				i++
+				continue
+			case ',':
+				cur.WriteByte(',')
+				i++
+				continue
+			}
+		}
+		if c == delim {
+			if maxParts > 0 && len(out)+1 >= maxParts {
+				return nil, fmt.Errorf("%w: property value exceeds MaxPropertyParts (%d)", ErrLimitExceeded, maxParts)
+			}
+			out = append(out, cur.String())
+			cur.Reset()
+			continue
+		}
+		cur.WriteByte(c)
+	}
+	out = append(out, cur.String())
+	if maxParts > 0 && len(out) > maxParts {
+		return nil, fmt.Errorf("%w: property value exceeds MaxPropertyParts (%d)", ErrLimitExceeded, maxParts)
+	}
+	return out, nil
+}
+
+func exactBase64DecodedLen(s string) int {
+	n := len(s)
+	if n == 0 {
+		return 0
+	}
+	pad := 0
+	if s[n-1] == '=' {
+		pad++
+		if n >= 2 && s[n-2] == '=' {
+			pad++
+		}
+	}
+	decoded := base64.StdEncoding.DecodedLen(n) - pad
+	if decoded < 0 {
+		return 0
+	}
+	return decoded
+}
+
+func isSafeMimeToken(s string) bool {
+	if len(s) == 0 || len(s) > 256 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		ok := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
 func unescapeSingle(input string) string {
 	var cur strings.Builder
 	cur.Grow(len(input))
@@ -908,7 +987,7 @@ func (p *Property) SetRawMimeDirValue(val string) error {
 		if p.root != nil && p.root.limits.MaxBinaryBytes > 0 {
 			maxBin = p.root.limits.MaxBinaryBytes
 		}
-		if base64.StdEncoding.DecodedLen(len(clean)) > maxBin {
+		if exactBase64DecodedLen(clean) > maxBin {
 			return fmt.Errorf("%w: binary property exceeds MaxBinaryBytes (%d)", ErrLimitExceeded, maxBin)
 		}
 		decoded, err := base64.StdEncoding.DecodeString(clean)
@@ -917,6 +996,9 @@ func (p *Property) SetRawMimeDirValue(val string) error {
 			// while still allowing round-trip parse without crashing.
 			p.rawBinary = nil
 			return nil
+		}
+		if len(decoded) > maxBin {
+			return fmt.Errorf("%w: binary property exceeds MaxBinaryBytes (%d)", ErrLimitExceeded, maxBin)
 		}
 		p.rawBinary = decoded
 		return nil
@@ -931,10 +1013,10 @@ func (p *Property) SetRawMimeDirValue(val string) error {
 		return nil
 
 	case kindFloat:
-		rawParts := strings.Split(val, ";")
-		if err := p.checkPartLimit(len(rawParts)); err != nil {
+		if err := p.checkPartLimit(strings.Count(val, ";") + 1); err != nil {
 			return err
 		}
+		rawParts := strings.Split(val, ";")
 		out := make([]string, len(rawParts))
 		for i, item := range rawParts {
 			f, _ := strconv.ParseFloat(strings.TrimSpace(item), 64)
@@ -970,16 +1052,25 @@ func (p *Property) SetRawMimeDirValue(val string) error {
 		return nil
 
 	case kindICalDateTime, kindICalDate, kindICalDuration, kindICalPeriod:
-		rawParts := strings.Split(val, ",")
-		if err := p.checkPartLimit(len(rawParts)); err != nil {
+		if err := p.checkPartLimit(strings.Count(val, ",") + 1); err != nil {
 			return err
 		}
-		p.parts = rawParts
+		p.parts = strings.Split(val, ",")
 		return nil
 
 	case kindICalRecur:
+		if err := p.checkPartLimit(strings.Count(val, ";") + strings.Count(val, ",") + 1); err != nil {
+			return err
+		}
 		order, rec, err := ParseRecurString(val)
 		if err != nil {
+			return err
+		}
+		totalVals := 0
+		for _, vs := range rec {
+			totalVals += len(vs)
+		}
+		if err := p.checkPartLimit(totalVals); err != nil {
 			return err
 		}
 		p.recurOrder = order
@@ -992,16 +1083,16 @@ func (p *Property) SetRawMimeDirValue(val string) error {
 		return nil
 
 	case kindText, kindFlatText, kindPhoneNumberOrUnknown, kindUnknown, kindVCardPhoneNumber:
-		parts := UnescapeMimeDirValue(val, p.Delimiter)
-		if err := p.checkPartLimit(len(parts)); err != nil {
+		parts, err := unescapeMimeDirValueBounded(val, p.Delimiter, p.maxPartLimit())
+		if err != nil {
 			return err
 		}
 		p.parts = parts
 		return nil
 
 	default:
-		parts := UnescapeMimeDirValue(val, p.Delimiter)
-		if err := p.checkPartLimit(len(parts)); err != nil {
+		parts, err := unescapeMimeDirValueBounded(val, p.Delimiter, p.maxPartLimit())
+		if err != nil {
 			return err
 		}
 		p.parts = parts
@@ -1011,11 +1102,15 @@ func (p *Property) SetRawMimeDirValue(val string) error {
 
 const kindPhoneNumberOrUnknown propKind = -1
 
-func (p *Property) checkPartLimit(n int) error {
-	maxParts := DefaultMaxPropertyParts
+func (p *Property) maxPartLimit() int {
 	if p.root != nil && p.root.limits.MaxPropertyParts > 0 {
-		maxParts = p.root.limits.MaxPropertyParts
+		return p.root.limits.MaxPropertyParts
 	}
+	return DefaultMaxPropertyParts
+}
+
+func (p *Property) checkPartLimit(n int) error {
+	maxParts := p.maxPartLimit()
 	if n > maxParts {
 		return fmt.Errorf("%w: property %s has %d parts (max %d)", ErrLimitExceeded, p.Name, n, maxParts)
 	}
@@ -1028,18 +1123,26 @@ func (p *Property) checkPartLimit(n int) error {
 //
 // PHP equivalent: Property\Text::setQuotedPrintableValue / Property\FlatText::setQuotedPrintableValue.
 func (p *Property) SetQuotedPrintableValue(val string) {
+	_ = p.setQuotedPrintableValueBounded(val)
+}
+
+func (p *Property) setQuotedPrintableValueBounded(val string) error {
 	decoded := decodeQuotedPrintable(val)
 	p.hasValue = true
 	p.subParts = nil
 	if p.kind == kindFlatText || p.kind == kindUri || p.kind == kindVCardLanguageTag {
 		p.parts = []string{decoded}
-		return
+		return nil
 	}
+	maxParts := p.maxPartLimit()
 	// Split on semicolons not preceded by backslash (matches PHP preg_split('/(?<!\\\\);/', $val)).
 	var parts []string
 	var cur strings.Builder
 	for i := 0; i < len(decoded); i++ {
 		if decoded[i] == ';' && (i == 0 || decoded[i-1] != '\\') {
+			if len(parts)+1 >= maxParts {
+				return fmt.Errorf("%w: property %s exceeds MaxPropertyParts (%d)", ErrLimitExceeded, p.Name, maxParts)
+			}
 			parts = append(parts, cur.String())
 			cur.Reset()
 			continue
@@ -1047,7 +1150,11 @@ func (p *Property) SetQuotedPrintableValue(val string) {
 		cur.WriteByte(decoded[i])
 	}
 	parts = append(parts, cur.String())
+	if len(parts) > maxParts {
+		return fmt.Errorf("%w: property %s exceeds MaxPropertyParts (%d)", ErrLimitExceeded, p.Name, maxParts)
+	}
 	p.parts = parts
+	return nil
 }
 
 func decodeQuotedPrintable(s string) string {
@@ -1107,14 +1214,14 @@ func (p *Property) RawMimeDirValue() string {
 		}
 		return "FALSE"
 	case kindFloat:
-		return strings.Join(p.parts, ";")
+		return stripCRLF(strings.Join(p.parts, ";"))
 	case kindUri:
 		if len(p.parts) == 0 {
 			return ""
 		}
-		return strings.ReplaceAll(p.parts[0], ",", `\,`)
+		return stripCRLF(strings.ReplaceAll(p.parts[0], ",", `\,`))
 	case kindICalDateTime, kindICalDate, kindICalDuration, kindICalPeriod:
-		return strings.Join(p.parts, ",")
+		return stripCRLF(strings.Join(p.parts, ","))
 	case kindICalRecur:
 		var out []string
 		for _, k := range p.recurOrder {
@@ -1122,7 +1229,7 @@ func (p *Property) RawMimeDirValue() string {
 			if !ok {
 				continue
 			}
-			out = append(out, strings.ToUpper(k)+"="+strings.ToUpper(strings.Join(vals, ",")))
+			out = append(out, stripCRLF(strings.ToUpper(k)+"="+strings.ToUpper(strings.Join(vals, ","))))
 		}
 		return strings.Join(out, ";")
 	case kindTime, kindUtcOffset, kindCalAddress, kindInteger, kindVCardDate,
@@ -1130,7 +1237,7 @@ func (p *Property) RawMimeDirValue() string {
 		if len(p.parts) == 0 {
 			return ""
 		}
-		return p.parts[0]
+		return stripCRLF(p.parts[0])
 	default:
 		parts := p.parts
 		if minCount, ok := minimumPropertyValues[p.Name]; ok && p.kind == kindText && len(parts) < minCount {
@@ -1214,12 +1321,26 @@ func (p *Property) IsFloating() bool {
 //
 // PHP equivalent: Sabre\VObject\Property\ICalendar\DateTime::getDateTimes.
 func (p *Property) DateTimes(loc *time.Location) ([]time.Time, error) {
+	return p.dateTimesWithCalendar(loc, nil)
+}
+
+func (p *Property) dateTimesWithCalendar(loc *time.Location, cal *Component) ([]time.Time, error) {
 	if p == nil || !p.hasValue {
 		return nil, nil
 	}
 	tz := loc
+	if tz == nil && p.root != nil && p.root.defaultLoc != nil {
+		tz = p.root.defaultLoc
+	}
+	if tz == nil && cal != nil && cal.defaultLoc != nil {
+		tz = cal.defaultLoc
+	}
 	if tzParam := p.Param("TZID"); tzParam != nil {
-		resolved, err := GetTimeZone(tzParam.Value(), p.root, false)
+		tzCal := p.root
+		if cal != nil {
+			tzCal = cal
+		}
+		resolved, err := GetTimeZone(tzParam.Value(), tzCal, false)
 		if err == nil && resolved != nil {
 			tz = resolved
 		}
@@ -1236,6 +1357,23 @@ func (p *Property) DateTimes(loc *time.Location) ([]time.Time, error) {
 		out = append(out, t)
 	}
 	return out, nil
+}
+
+func (p *Property) dateTimeWithCalendar(loc *time.Location, cal *Component) (time.Time, error) {
+	if p == nil || !p.hasValue {
+		return time.Time{}, fmt.Errorf("%w: empty date-time property", ErrInvalidData)
+	}
+	if p.kind == kindVCardDateAndOrTime || p.kind == kindVCardDate || p.kind == kindVCardDateTime || p.kind == kindVCardTimeStamp {
+		return p.DateTime(loc)
+	}
+	dts, err := p.dateTimesWithCalendar(loc, cal)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if len(dts) == 0 {
+		return time.Time{}, fmt.Errorf("%w: empty date-time property", ErrInvalidData)
+	}
+	return dts[0], nil
 }
 
 // DateTime returns the first parsed time.Time for an iCalendar DateTime or

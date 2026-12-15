@@ -254,6 +254,23 @@ func TestUploadValidationRules(t *testing.T) {
 	})
 }
 
+type repairUploadForm struct {
+	File validation.File `json:"file"`
+}
+
+func (f *repairUploadForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.File, laravelvobject.ICalendarRule().Profile(vobject.ValidateProfileCalDAV|vobject.ValidateRepair).WithLimits(vobject.Limits{MaxInputBytes: 512})),
+	)
+}
+
+type spoofedSizeFile struct {
+	memFile
+	reportedSize int64
+}
+
+func (f spoofedSizeFile) Size() int64 { return f.reportedSize }
+
 func TestResponseHelpers(t *testing.T) {
 	t.Parallel()
 
@@ -286,6 +303,45 @@ func TestResponseHelpers(t *testing.T) {
 	if _, err := laravelvobject.CalendarResponse(cal, laravelvobject.WithMethod("REQUEST")); !errors.Is(err, vobject.ErrInvalidArgument) {
 		t.Errorf("expected ErrInvalidArgument for conflicting METHOD, got %v", err)
 	}
+
+	// Existing METHOD derived automatically into Content-Type when no option is passed.
+	derivedRes, err := laravelvobject.CalendarResponse(cal)
+	if err != nil {
+		t.Fatalf("CalendarResponse with existing METHOD: %v", err)
+	}
+	if got := derivedRes.Header.Get("Content-Type"); got != "text/calendar; charset=utf-8; method=CANCEL" {
+		t.Errorf("derived Content-Type = %q, want method=CANCEL", got)
+	}
+
+	// Duplicate METHOD rejected.
+	calDup := cal.Clone()
+	calDup.AddProperty("METHOD", "CANCEL")
+	if _, err := laravelvobject.CalendarResponse(&vobject.VCalendar{Component: calDup}); !errors.Is(err, vobject.ErrInvalidArgument) {
+		t.Errorf("expected ErrInvalidArgument for duplicate METHOD, got %v", err)
+	}
+
+	// Upload rule rejects truncated calendar, concatenated second document, understated File.Size, and repair-only bypass.
+	t.Run("strict single upload validation", func(t *testing.T) {
+		badPayloads := map[string]validation.File{
+			"truncated":    memFile{name: "trunc.ics", data: []byte("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\n")},
+			"concatenated": memFile{name: "concat.ics", data: []byte(sampleValidICS + sampleValidICS)},
+			"missing_prod": memFile{name: "missing.ics", data: []byte("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n")},
+			"spoofed_size": spoofedSizeFile{
+				memFile:      memFile{name: "big.ics", data: []byte(sampleValidICS + strings.Repeat(" ", 600))},
+				reportedSize: 10,
+			},
+		}
+		for name, file := range badPayloads {
+			f := repairUploadForm{File: file}
+			errs, err := validation.Validate(context.Background(), &f)
+			if err != nil {
+				t.Fatalf("%s: unexpected err: %v", name, err)
+			}
+			if len(errs) == 0 {
+				t.Errorf("%s: expected upload validation to fail, but it passed", name)
+			}
+		}
+	})
 
 	// Filename injection rejected.
 	if _, err := laravelvobject.CalendarDownload(cal, "bad\r\nname.ics"); !errors.Is(err, vobject.ErrInvalidArgument) {

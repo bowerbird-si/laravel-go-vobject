@@ -5,6 +5,7 @@ package vobject
 import (
 	"crypto/md5"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -55,31 +56,48 @@ type ITipBroker struct {
 	// ITipMessage.SignificantChange to true.
 	SignificantChangeProperties []string
 	cfg                         options
+	initErr                     error
 }
 
 // NewITipBroker creates an ITipBroker with sabre/vobject's default settings.
 func NewITipBroker(opts ...Option) *ITipBroker {
-	cfg, _ := resolveOptions(opts)
+	cfg, err := resolveOptions(opts)
 	return &ITipBroker{
 		ScheduleAgentServerRules: true,
 		SignificantChangeProperties: []string{
 			"DTSTART", "DTEND", "DURATION", "DUE", "RRULE", "RDATE", "EXDATE", "STATUS",
 		},
-		cfg: cfg,
+		cfg:     cfg,
+		initErr: err,
 	}
 }
 
 // ProcessMessage applies an incoming iTIP message (REQUEST, CANCEL, or REPLY)
-// to existingObject (which may be nil for REQUEST) and returns the updated
-// *VCalendar, or nil if no update applies.
+// to existing (a single-UID VCalendar resource, which may be nil for REQUEST)
+// and returns the updated *VCalendar, or nil if no update applies.
+// Callers must authenticate the scheduling sender and select the target
+// calendar resource matching msg.UID before invoking ProcessMessage.
 //
 // PHP equivalent: Sabre\VObject\ITip\Broker::processMessage.
 func (b *ITipBroker) ProcessMessage(msg *ITipMessage, existing *VCalendar) (*VCalendar, error) {
+	if b.initErr != nil {
+		return nil, b.initErr
+	}
 	if msg == nil || msg.Component != "VEVENT" {
 		return nil, nil
 	}
 	switch msg.Method {
 	case "REQUEST":
+		if msg.Message == nil {
+			return nil, nil
+		}
+		if existing != nil && msg.UID != "" {
+			for _, ev := range existing.SelectComponents("VEVENT") {
+				if uid := ev.GetString("UID"); uid != "" && uid != msg.UID {
+					return nil, fmt.Errorf("%w: existing calendar contains VEVENT with mismatched UID %q (expected %q)", ErrITip, uid, msg.UID)
+				}
+			}
+		}
 		return b.ProcessMessageRequest(msg, existing), nil
 	case "CANCEL":
 		return b.ProcessMessageCancel(msg, existing), nil
@@ -91,10 +109,21 @@ func (b *ITipBroker) ProcessMessage(msg *ITipMessage, existing *VCalendar) (*VCa
 }
 
 // ProcessMessageRequest applies an iTIP REQUEST to existing (creating a new
-// VCalendar when existing is nil).
+// VCalendar when existing is nil). Requires msg.Message to be non-nil and
+// existing (when non-nil) to be the single-UID resource for msg.UID.
 //
 // PHP equivalent: Sabre\VObject\ITip\Broker::processMessageRequest.
 func (b *ITipBroker) ProcessMessageRequest(msg *ITipMessage, existing *VCalendar) *VCalendar {
+	if msg == nil || msg.Message == nil {
+		return existing
+	}
+	// Stage cloned components before mutating existing so an empty/invalid
+	// message never strips existing components.
+	incoming := msg.Message.Components()
+	staged := make([]*Component, 0, len(incoming))
+	for _, comp := range incoming {
+		staged = append(staged, comp.Clone())
+	}
 	if existing == nil {
 		existing = NewVCalendar(
 			WithLimits(b.cfg.limits),
@@ -104,26 +133,35 @@ func (b *ITipBroker) ProcessMessageRequest(msg *ITipMessage, existing *VCalendar
 		)
 	} else {
 		for _, comp := range existing.Components() {
+			if msg.UID != "" && comp.Name == "VEVENT" {
+				if uid := comp.GetString("UID"); uid != "" && uid != msg.UID {
+					continue
+				}
+			}
 			existing.RemoveNode(comp)
 		}
 	}
-	if msg.Message != nil {
-		for _, comp := range msg.Message.Components() {
-			existing.Add(comp.Clone())
-		}
+	for _, comp := range staged {
+		existing.Add(comp)
 	}
 	return existing
 }
 
-// ProcessMessageCancel marks every VEVENT in existing as CANCELLED with the
-// message's SEQUENCE. Returns nil if existing is nil.
+// ProcessMessageCancel marks matching VEVENTs in existing as CANCELLED with
+// the message's SEQUENCE. When msg.UID is set, only VEVENTs with that UID are
+// modified. Returns nil if existing is nil.
 //
 // PHP equivalent: Sabre\VObject\ITip\Broker::processMessageCancel.
 func (b *ITipBroker) ProcessMessageCancel(msg *ITipMessage, existing *VCalendar) *VCalendar {
-	if existing == nil {
+	if existing == nil || msg == nil {
 		return nil
 	}
 	for _, ev := range existing.SelectComponents("VEVENT") {
+		if msg.UID != "" {
+			if uid := ev.GetString("UID"); uid != "" && uid != msg.UID {
+				continue
+			}
+		}
 		ev.SetProperty("STATUS", "CANCELLED")
 		ev.SetProperty("SEQUENCE", strconv.Itoa(msg.Sequence))
 	}
@@ -136,7 +174,10 @@ func (b *ITipBroker) ProcessMessageCancel(msg *ITipMessage, existing *VCalendar)
 //
 // PHP equivalent: Sabre\VObject\ITip\Broker::processMessageReply.
 func (b *ITipBroker) ProcessMessageReply(msg *ITipMessage, existing *VCalendar) (*VCalendar, error) {
-	if existing == nil || msg.Message == nil {
+	if b.initErr != nil {
+		return nil, b.initErr
+	}
+	if existing == nil || msg == nil || msg.Message == nil {
 		return nil, nil
 	}
 
@@ -201,55 +242,60 @@ func (b *ITipBroker) ProcessMessageReply(msg *ITipMessage, existing *VCalendar) 
 		return nil, nil
 	}
 
-	// Materialize replies for recurrence instances not yet in existing.
-	for recurIDStr, partstat := range instances {
-		targetTS, err := strconv.ParseInt(recurIDStr, 10, 64)
-		if err != nil {
-			continue
+	// Materialize replies for recurrence instances not yet in existing in a
+	// single EventIterator pass (avoiding repeated full-event cloning).
+	if len(instances) > 0 {
+		pendingTS := make(map[int64]string, len(instances))
+		for recurIDStr, partstat := range instances {
+			if targetTS, err := strconv.ParseInt(recurIDStr, 10, 64); err == nil {
+				pendingTS[targetTS] = partstat
+			}
 		}
-		it, err := NewEventIterator(existing, msg.UID, nil, WithLimits(b.cfg.limits))
-		if err != nil {
-			continue
-		}
-		var matchedObj *Component
-		maxIter := 1000
-		if b.cfg.limits.MaxRecurrences < maxIter {
-			maxIter = b.cfg.limits.MaxRecurrences
-		}
-		for steps := 0; it.Valid() && steps < maxIter; steps++ {
-			cand := it.EventObject()
-			if cand != nil {
-				if rid := cand.GetProperty("RECURRENCE-ID"); rid != nil {
-					if dt, err := rid.DateTime(nil); err == nil && dt.Unix() == targetTS {
-						matchedObj = cand
-						break
-					}
+		if len(pendingTS) > 0 {
+			it, err := NewEventIterator(existing, msg.UID, nil, WithLimits(b.cfg.limits))
+			if err != nil {
+				if errors.Is(err, ErrNoInstances) {
+					return existing, nil
 				}
+				return nil, err
 			}
-			it.Next()
-		}
-		if matchedObj == nil {
-			continue
-		}
-		matchedObj.Remove("RRULE")
-		matchedObj.Remove("EXDATE")
-		matchedObj.Remove("RDATE")
-		foundAttendee := false
-		for _, att := range matchedObj.SelectProperties("ATTENDEE") {
-			if att.Value() == msg.Sender {
-				foundAttendee = true
-				att.SetParam("PARTSTAT", partstat)
-				break
+			maxIter := 1000
+			if b.cfg.limits.MaxRecurrences < maxIter {
+				maxIter = b.cfg.limits.MaxRecurrences
+			}
+			for steps := 0; it.Valid() && steps < maxIter && len(pendingTS) > 0; steps++ {
+				ts := it.DTStart().Unix()
+				if partstat, matched := pendingTS[ts]; matched {
+					matchedObj := it.EventObject()
+					if matchedObj != nil {
+						matchedObj.Remove("RRULE")
+						matchedObj.Remove("EXDATE")
+						matchedObj.Remove("RDATE")
+						foundAttendee := false
+						for _, att := range matchedObj.SelectProperties("ATTENDEE") {
+							if att.Value() == msg.Sender {
+								foundAttendee = true
+								att.SetParam("PARTSTAT", partstat)
+								break
+							}
+						}
+						if !foundAttendee {
+							att := matchedObj.AddProperty("ATTENDEE", msg.Sender)
+							att.SetParam("PARTSTAT", partstat)
+							if msg.SenderName != "" {
+								att.SetParam("CN", msg.SenderName)
+							}
+						}
+						existing.Add(matchedObj)
+					}
+					delete(pendingTS, ts)
+				}
+				it.Next()
+			}
+			if err := it.Err(); err != nil {
+				return nil, err
 			}
 		}
-		if !foundAttendee {
-			att := matchedObj.AddProperty("ATTENDEE", msg.Sender)
-			att.SetParam("PARTSTAT", partstat)
-			if msg.SenderName != "" {
-				att.SetParam("CN", msg.SenderName)
-			}
-		}
-		existing.Add(matchedObj)
 	}
 
 	return existing, nil
@@ -290,6 +336,9 @@ type itipEventInfo struct {
 //
 // PHP equivalent: Sabre\VObject\ITip\Broker::parseEvent.
 func (b *ITipBroker) ParseEvent(calendar *VCalendar, userHrefs []string, oldCalendar *VCalendar) ([]*ITipMessage, error) {
+	if b.initErr != nil {
+		return nil, b.initErr
+	}
 	if oldCalendar != nil && len(oldCalendar.SelectComponents("VEVENT")) == 0 {
 		return nil, nil
 	}
@@ -353,7 +402,7 @@ func (b *ITipBroker) ParseEvent(calendar *VCalendar, userHrefs []string, oldCale
 	}
 
 	if containsExact(userHrefs, info.organizer) {
-		return b.parseEventForOrganizer(baseCal, info, oldInfo), nil
+		return b.parseEventForOrganizer(baseCal, info, oldInfo)
 	}
 
 	for _, href := range info.attendeeOrder {
@@ -379,7 +428,7 @@ func (b *ITipBroker) ParseEvent(calendar *VCalendar, userHrefs []string, oldCale
 	return nil, nil
 }
 
-func (b *ITipBroker) parseEventForOrganizer(cal *VCalendar, info, oldInfo *itipEventInfo) []*ITipMessage {
+func (b *ITipBroker) parseEventForOrganizer(cal *VCalendar, info, oldInfo *itipEventInfo) ([]*ITipMessage, error) {
 	type mergedAttendee struct {
 		href         string
 		name         string
@@ -416,6 +465,29 @@ func (b *ITipBroker) parseEventForOrganizer(cal *VCalendar, info, oldInfo *itipE
 				newInstances: att.instances,
 			}
 		}
+	}
+
+	maxClonedBytes := b.cfg.limits.MaxInputBytes * 16
+	if maxClonedBytes < b.cfg.limits.MaxInputBytes {
+		maxClonedBytes = b.cfg.limits.MaxInputBytes
+	}
+	totalClonedBytes := 0
+	totalOutComps := 0
+	maxOutComps := b.cfg.limits.MaxComponents * 4
+	if maxOutComps < b.cfg.limits.MaxComponents {
+		maxOutComps = b.cfg.limits.MaxComponents
+	}
+	accountMessage := func(c *Component) error {
+		comps, _, estBytes := estimateComponentStats(c)
+		totalOutComps += comps
+		totalClonedBytes += estBytes
+		if totalOutComps > maxOutComps {
+			return fmt.Errorf("%w: iTIP messages exceed component budget (%d)", ErrLimitExceeded, maxOutComps)
+		}
+		if totalClonedBytes > maxClonedBytes {
+			return fmt.Errorf("%w: iTIP messages exceed clone byte budget (%d)", ErrLimitExceeded, maxClonedBytes)
+		}
+		return nil
 	}
 
 	var messages []*ITipMessage
@@ -476,6 +548,9 @@ func (b *ITipBroker) parseEventForOrganizer(cal *VCalendar, info, oldInfo *itipE
 			}
 			ev.AddProperty("ATTENDEE", att.href, attParams)
 			msg.Message = icalMsg
+			if err := accountMessage(icalMsg.Component); err != nil {
+				return nil, err
+			}
 			messages = append(messages, msg)
 			continue
 		}
@@ -543,9 +618,12 @@ func (b *ITipBroker) parseEventForOrganizer(cal *VCalendar, info, oldInfo *itipE
 		}
 
 		msg.Message = icalMsg
+		if err := accountMessage(icalMsg.Component); err != nil {
+			return nil, err
+		}
 		messages = append(messages, msg)
 	}
-	return messages
+	return messages, nil
 }
 
 func (b *ITipBroker) parseEventForAttendee(cal *VCalendar, info, oldInfo *itipEventInfo, attendeeHref string) []*ITipMessage {

@@ -297,11 +297,27 @@ func (c *Component) validateBase(options ValidateOption) []ValidationMessage {
 				})
 			}
 		case "1":
-			if count != 1 {
+			if count == 0 {
 				level := LevelError
 				if repair {
 					if defVal, ok := defaults[r.prop]; ok {
 						c.AddProperty(r.prop, defVal)
+						level = LevelRepaired
+					}
+				}
+				messages = append(messages, ValidationMessage{
+					Level:   level,
+					Message: r.prop + " MUST appear exactly once in a " + c.Name + " component",
+					Node:    c,
+				})
+			} else if count > 1 {
+				level := LevelError
+				if repair {
+					props := c.SelectProperties(r.prop)
+					if len(props) > 1 && allPropertiesIdentical(props) {
+						keep := props[0]
+						c.Remove(r.prop)
+						c.Add(keep)
 						level = LevelRepaired
 					}
 				}

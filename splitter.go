@@ -15,12 +15,15 @@ import (
 //
 // PHP equivalent: Sabre\VObject\Splitter\ICalendar.
 type ICalendarSplitter struct {
-	vtimezonesOrder []string
-	vtimezones      map[string]*Component
-	objectOrder     []string
-	objects         map[string]*VCalendar
-	index           int
-	cfg             options
+	vtimezonesOrder  []string
+	vtimezones       map[string]*Component
+	objectOrder      []string
+	objects          map[string]*VCalendar
+	index            int
+	cfg              options
+	totalClonedBytes int
+	maxClonedBytes   int
+	err              error
 }
 
 // NewICalendarSplitter parses r as a VCALENDAR and groups its sub-components by UID.
@@ -40,10 +43,15 @@ func NewICalendarSplitter(r io.Reader, opts ...Option) (*ICalendarSplitter, erro
 		return nil, fmt.Errorf("%w: supplied input could not be parsed as VCALENDAR", ErrParse)
 	}
 
+	maxCloned := cfg.limits.MaxInputBytes * 4
+	if maxCloned < cfg.limits.MaxInputBytes {
+		maxCloned = cfg.limits.MaxInputBytes
+	}
 	s := &ICalendarSplitter{
-		vtimezones: make(map[string]*Component),
-		objects:    make(map[string]*VCalendar),
-		cfg:        cfg,
+		vtimezones:     make(map[string]*Component),
+		objects:        make(map[string]*VCalendar),
+		cfg:            cfg,
+		maxClonedBytes: maxCloned,
 	}
 
 	for _, comp := range cal.Components() {
@@ -80,23 +88,60 @@ func NewICalendarSplitterString(input string, opts ...Option) (*ICalendarSplitte
 	return NewICalendarSplitter(strings.NewReader(input), opts...)
 }
 
-// Next returns the next grouped *VCalendar, or nil when exhausted.
+// Next returns the next grouped *VCalendar, or nil when exhausted or when a
+// resource limit error occurred (inspectable via [ICalendarSplitter.Err]).
 //
 // PHP equivalent: Sabre\VObject\Splitter\ICalendar::getNext.
 func (s *ICalendarSplitter) Next() *VCalendar {
-	if s == nil || s.index >= len(s.objectOrder) {
+	cal, err := s.NextWithError()
+	if err != nil {
 		return nil
+	}
+	return cal
+}
+
+// NextWithError returns the next grouped *VCalendar, releasing it from the
+// splitter's internal map and enforcing cumulative cloned-byte limits across
+// yielded calendars. Returns (nil, nil) when exhausted.
+func (s *ICalendarSplitter) NextWithError() (*VCalendar, error) {
+	if s == nil || s.err != nil {
+		if s == nil {
+			return nil, nil
+		}
+		return nil, s.err
+	}
+	if s.index >= len(s.objectOrder) {
+		return nil, nil
 	}
 	uid := s.objectOrder[s.index]
 	s.index++
 	obj := s.objects[uid]
+	delete(s.objects, uid)
+	if obj == nil {
+		return nil, nil
+	}
 	obj.SetProperty("VERSION", "2.0")
 	obj.SetProperty("PRODID", DefaultProdID)
 	obj.SetProperty("CALSCALE", "GREGORIAN")
 	for _, tzid := range s.vtimezonesOrder {
-		obj.Add(s.vtimezones[tzid].Clone())
+		vt := s.vtimezones[tzid]
+		_, _, est := estimateComponentStats(vt)
+		s.totalClonedBytes += est
+		if s.maxClonedBytes > 0 && s.totalClonedBytes > s.maxClonedBytes {
+			s.err = fmt.Errorf("%w: ICalendarSplitter exceeded cloned byte budget (%d)", ErrLimitExceeded, s.maxClonedBytes)
+			return nil, s.err
+		}
+		obj.Add(vt.Clone())
 	}
-	return obj
+	return obj, nil
+}
+
+// Err returns any resource-limit error encountered while splitting.
+func (s *ICalendarSplitter) Err() error {
+	if s == nil {
+		return nil
+	}
+	return s.err
 }
 
 // VCardSplitter streams individual VCARD documents from an input stream

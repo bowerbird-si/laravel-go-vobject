@@ -188,10 +188,10 @@ func TestMimeDirPrematureEOFAtRootTolerated(t *testing.T) {
 		t.Errorf("VERSION = %q", doc.GetString("VERSION"))
 	}
 
-	// Premature EOF inside nested component MUST fail with ErrEOF.
+	// Premature EOF inside nested component MUST fail with ErrParse (not clean ErrEOF).
 	_, err = vobject.ReadString("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1\r\n")
-	if !errors.Is(err, vobject.ErrEOF) {
-		t.Fatalf("expected ErrEOF inside nested component, got %v", err)
+	if !errors.Is(err, vobject.ErrParse) {
+		t.Fatalf("expected ErrParse inside nested component, got %v", err)
 	}
 }
 

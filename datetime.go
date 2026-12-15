@@ -4,10 +4,20 @@ package vobject
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+)
+
+const (
+	// maxDurationDays caps total days in a parsed RFC 5545 duration (~10,000 years)
+	// so TotalDays and AddDate never overflow 32-bit int or wrap calendar years.
+	maxDurationDays = 3_652_425
+	// maxDurationSeconds caps the sub-day time.Duration component so Hours/Minutes/Seconds
+	// never overflow int64 nanoseconds (~292 years).
+	maxDurationSeconds = math.MaxInt64 / int64(time.Second)
 )
 
 // Duration represents a parsed RFC 5545 duration (weeks, days, hours, minutes,
@@ -215,6 +225,23 @@ func ParseDuration(duration string) (Duration, error) {
 	}
 	if d.Seconds, err = parseOptInt(m[6]); err != nil {
 		return Duration{}, err
+	}
+	if d.Weeks > maxDurationDays/7 || d.Days > maxDurationDays || d.Weeks*7+d.Days > maxDurationDays {
+		return Duration{}, fmt.Errorf("%w: duration days overflow: %s", ErrInvalidData, duration)
+	}
+	hSec := int64(d.Hours)
+	mSec := int64(d.Minutes)
+	sSec := int64(d.Seconds)
+	if hSec > maxDurationSeconds/3600 || mSec > maxDurationSeconds/60 || sSec > maxDurationSeconds {
+		return Duration{}, fmt.Errorf("%w: duration time component overflow: %s", ErrInvalidData, duration)
+	}
+	totalTimeSec := hSec * 3600
+	if mSec*60 > maxDurationSeconds-totalTimeSec {
+		return Duration{}, fmt.Errorf("%w: duration time component overflow: %s", ErrInvalidData, duration)
+	}
+	totalTimeSec += mSec * 60
+	if sSec > maxDurationSeconds-totalTimeSec {
+		return Duration{}, fmt.Errorf("%w: duration time component overflow: %s", ErrInvalidData, duration)
 	}
 	return d, nil
 }

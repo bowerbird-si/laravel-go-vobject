@@ -52,7 +52,7 @@ func (f *FreeBusyData) Data() []FreeBusyInterval {
 //
 // PHP equivalent: Sabre\VObject\FreeBusyData::add.
 func (f *FreeBusyData) Add(start, end int64, typ string) {
-	if start > f.end || end < f.start {
+	if start > f.end || end < f.start || end <= start {
 		return
 	}
 	if start < f.start {
@@ -62,50 +62,63 @@ func (f *FreeBusyData) Add(start, end int64, typ string) {
 		end = f.end
 	}
 
-	// Build replacement slice by splitting existing intervals cleanly.
-	var next []FreeBusyInterval
-	inserted := false
-	for _, iv := range f.data {
-		// Completely before new interval
-		if iv.End <= start {
-			next = append(next, iv)
-			continue
-		}
-		// Completely after new interval
-		if iv.Start >= end {
-			if !inserted {
-				next = append(next, FreeBusyInterval{Start: start, End: end, Type: typ})
-				inserted = true
-			}
-			next = append(next, iv)
-			continue
-		}
-		// Overlaps [start, end]
-		if iv.Start < start {
-			next = append(next, FreeBusyInterval{Start: iv.Start, End: start, Type: iv.Type})
-		}
-		if !inserted {
-			next = append(next, FreeBusyInterval{Start: start, End: end, Type: typ})
-			inserted = true
-		}
-		if iv.End > end {
-			next = append(next, FreeBusyInterval{Start: end, End: iv.End, Type: iv.Type})
-		}
+	// Binary search for the first interval whose End > start and the first
+	// interval whose Start >= end so we only touch the overlapping window.
+	n := len(f.data)
+	lo := sort.Search(n, func(i int) bool { return f.data[i].End > start })
+	hi := sort.Search(n, func(i int) bool { return f.data[i].Start >= end })
+
+	// Include immediately adjacent intervals of identical type for merging.
+	mergeLo := lo
+	if mergeLo > 0 && f.data[mergeLo-1].Type == typ && f.data[mergeLo-1].End == start {
+		start = f.data[mergeLo-1].Start
+		mergeLo--
 	}
-	if !inserted {
-		next = append(next, FreeBusyInterval{Start: start, End: end, Type: typ})
+	mergeHi := hi
+	if mergeHi < n && f.data[mergeHi].Type == typ && f.data[mergeHi].Start == end {
+		end = f.data[mergeHi].End
+		mergeHi++
 	}
 
-	// Merge adjacent intervals of the same type.
-	merged := next[:0]
-	for _, iv := range next {
-		if len(merged) > 0 && merged[len(merged)-1].Type == iv.Type && merged[len(merged)-1].End == iv.Start {
-			merged[len(merged)-1].End = iv.End
-		} else {
-			merged = append(merged, iv)
-		}
+	// Build at most 3 replacement intervals for f.data[mergeLo:mergeHi].
+	var repl [3]FreeBusyInterval
+	rc := 0
+	if lo < hi && f.data[lo].Start < start {
+		repl[rc] = FreeBusyInterval{Start: f.data[lo].Start, End: start, Type: f.data[lo].Type}
+		rc++
 	}
-	f.data = merged
+	repl[rc] = FreeBusyInterval{Start: start, End: end, Type: typ}
+	rc++
+	if lo < hi && f.data[hi-1].End > end {
+		repl[rc] = FreeBusyInterval{Start: end, End: f.data[hi-1].End, Type: f.data[hi-1].Type}
+		rc++
+	}
+
+	// Merge replacement edges if any edge matches an adjacent survivor.
+	if mergeLo > 0 && rc > 0 && f.data[mergeLo-1].Type == repl[0].Type && f.data[mergeLo-1].End == repl[0].Start {
+		repl[0].Start = f.data[mergeLo-1].Start
+		mergeLo--
+	}
+	if mergeHi < n && rc > 0 && f.data[mergeHi].Type == repl[rc-1].Type && repl[rc-1].End == f.data[mergeHi].Start {
+		repl[rc-1].End = f.data[mergeHi].End
+		mergeHi++
+	}
+
+	removed := mergeHi - mergeLo
+	delta := rc - removed
+	if delta == 0 {
+		copy(f.data[mergeLo:mergeHi], repl[:rc])
+		return
+	}
+	if delta > 0 {
+		f.data = append(f.data, make([]FreeBusyInterval, delta)...)
+		copy(f.data[mergeHi+delta:], f.data[mergeHi:n])
+		copy(f.data[mergeLo:mergeLo+rc], repl[:rc])
+		return
+	}
+	copy(f.data[mergeLo:mergeLo+rc], repl[:rc])
+	copy(f.data[mergeLo+rc:], f.data[mergeHi:n])
+	f.data = f.data[:n+delta]
 }
 
 // FreeBusyGenerator builds an RFC 5545 VCALENDAR/VFREEBUSY report from
@@ -123,7 +136,7 @@ type FreeBusyGenerator struct {
 }
 
 // NewFreeBusyGenerator constructs a FreeBusyGenerator for [start, end].
-// Zero start/end values default to DefaultMinDate / DefaultMaxDate; nil loc
+// Zero start/end values default to DefaultMinDate() / DefaultMaxDate(); nil loc
 // defaults to UTC.
 //
 // PHP equivalent: new Sabre\VObject\FreeBusyGenerator($start, $end, $objects, $timeZone).
@@ -133,13 +146,17 @@ func NewFreeBusyGenerator(start, end time.Time, loc *time.Location, opts ...Opti
 		return nil, err
 	}
 	if start.IsZero() {
-		start = DefaultMinDate
+		start = DefaultMinDate()
 	}
 	if end.IsZero() {
-		end = DefaultMaxDate
+		end = DefaultMaxDate()
 	}
 	if loc == nil {
-		loc = time.UTC
+		if cfg.defaultLocationSet && cfg.defaultLocation != nil {
+			loc = cfg.defaultLocation
+		} else {
+			loc = time.UTC
+		}
 	}
 	return &FreeBusyGenerator{
 		start:    start,
@@ -202,18 +219,34 @@ func (g *FreeBusyGenerator) Result() (*VCalendar, error) {
 		return nil, fmt.Errorf("%w: free-busy range exceeds MaxExpandRange", ErrLimitExceeded)
 	}
 	fbData := NewFreeBusyData(g.start.Unix(), g.end.Unix())
+	maxIntervals := g.cfg.limits.MaxProperties
+	if maxIntervals < g.cfg.limits.MaxRecurrences {
+		maxIntervals = g.cfg.limits.MaxRecurrences
+	}
+	totalAdded := 0
+	addInterval := func(start, end int64, typ string) error {
+		totalAdded++
+		if totalAdded > maxIntervals {
+			return fmt.Errorf("%w: free-busy interval count exceeds limit (%d)", ErrLimitExceeded, maxIntervals)
+		}
+		fbData.Add(start, end, typ)
+		if len(fbData.data) > maxIntervals {
+			return fmt.Errorf("%w: free-busy interval count exceeds limit (%d)", ErrLimitExceeded, maxIntervals)
+		}
+		return nil
+	}
 	if g.vavailability != nil {
-		if err := g.calculateAvailability(fbData, g.vavailability); err != nil {
+		if err := g.calculateAvailability(fbData, g.vavailability, addInterval); err != nil {
 			return nil, err
 		}
 	}
-	if err := g.calculateBusy(fbData); err != nil {
+	if err := g.calculateBusy(fbData, addInterval); err != nil {
 		return nil, err
 	}
 	return g.generateCalendar(fbData), nil
 }
 
-func (g *FreeBusyGenerator) calculateAvailability(fbData *FreeBusyData, vavailCal *VCalendar) error {
+func (g *FreeBusyGenerator) calculateAvailability(fbData *FreeBusyData, vavailCal *VCalendar, addInterval func(int64, int64, string) error) error {
 	comps := vavailCal.SelectComponents("VAVAILABILITY")
 	if len(comps) == 0 {
 		return nil
@@ -286,7 +319,9 @@ func (g *FreeBusyGenerator) calculateAvailability(fbData *FreeBusyData, vavailCa
 		if it.end != nil && it.end.Before(g.end) {
 			vEnd = *it.end
 		}
-		fbData.Add(vStart.Unix(), vEnd.Unix(), busyType)
+		if err := addInterval(vStart.Unix(), vEnd.Unix(), busyType); err != nil {
+			return err
+		}
 
 		for _, avail := range it.comp.SelectComponents("AVAILABLE") {
 			aStart, aEnd, err := avail.EffectiveStartEnd()
@@ -296,7 +331,9 @@ func (g *FreeBusyGenerator) calculateAvailability(fbData *FreeBusyData, vavailCa
 			if aStart == nil || aEnd == nil {
 				continue
 			}
-			fbData.Add(aStart.Unix(), aEnd.Unix(), "FREE")
+			if err := addInterval(aStart.Unix(), aEnd.Unix(), "FREE"); err != nil {
+				return err
+			}
 
 			if rruleProp := avail.GetProperty("RRULE"); rruleProp != nil {
 				rr, err := NewRRuleIteratorFromMap(rruleProp.RecurParts(), *aStart, WithLimits(g.cfg.limits))
@@ -322,7 +359,9 @@ func (g *FreeBusyGenerator) calculateAvailability(fbData *FreeBusyData, vavailCa
 					if rEnd.After(vEnd) {
 						rEnd = vEnd
 					}
-					fbData.Add(rStart.Unix(), rEnd.Unix(), "FREE")
+					if err := addInterval(rStart.Unix(), rEnd.Unix(), "FREE"); err != nil {
+						return err
+					}
 					rr.Next()
 				}
 				if err := rr.Err(); err != nil {
@@ -334,7 +373,26 @@ func (g *FreeBusyGenerator) calculateAvailability(fbData *FreeBusyData, vavailCa
 	return nil
 }
 
-func (g *FreeBusyGenerator) calculateBusy(fbData *FreeBusyData) error {
+func freeBusyTypeForEvent(ev *Component) (string, bool) {
+	if transp := ev.GetProperty("TRANSP"); transp != nil && strings.EqualFold(transp.Value(), "TRANSPARENT") {
+		return "", false
+	}
+	fbType := "BUSY"
+	if status := ev.GetProperty("STATUS"); status != nil {
+		switch strings.ToUpper(status.Value()) {
+		case "CANCELLED":
+			return "", false
+		case "TENTATIVE":
+			fbType = "BUSY-TENTATIVE"
+		}
+	}
+	return fbType, true
+}
+
+func (g *FreeBusyGenerator) calculateBusy(fbData *FreeBusyData, addInterval func(int64, int64, string) error) error {
+	totalRecurOccurrences := 0
+	remainingScanSteps := g.cfg.limits.MaxRecurrenceScanSteps
+
 	for _, obj := range g.objects {
 		if obj == nil || obj.Component == nil {
 			continue
@@ -342,25 +400,34 @@ func (g *FreeBusyGenerator) calculateBusy(fbData *FreeBusyData) error {
 		for _, comp := range obj.GetBaseComponents("") {
 			switch comp.Name {
 			case "VEVENT":
-				if transp := comp.GetProperty("TRANSP"); transp != nil && strings.EqualFold(transp.Value(), "TRANSPARENT") {
-					continue
-				}
-				fbType := "BUSY"
-				if status := comp.GetProperty("STATUS"); status != nil {
-					switch strings.ToUpper(status.Value()) {
-					case "CANCELLED":
-						continue
-					case "TENTATIVE":
-						fbType = "BUSY-TENTATIVE"
+				masterType, masterBusy := freeBusyTypeForEvent(comp)
+				hasOverrides := false
+				uid := comp.GetString("UID")
+				if uid != "" {
+					for _, sib := range obj.GetByUID(uid) {
+						if sib != comp && sib.Name == "VEVENT" && sib.Has("RECURRENCE-ID") {
+							hasOverrides = true
+							break
+						}
 					}
 				}
+				if !masterBusy && !hasOverrides {
+					continue
+				}
 
-				type span struct{ start, end time.Time }
-				var times []span
-
-				if comp.Has("RRULE") {
-					uid := comp.GetString("UID")
-					it, err := NewEventIterator(obj, uid, g.timeZone, WithLimits(g.cfg.limits))
+				if comp.Has("RRULE") || comp.Has("RDATE") || hasOverrides {
+					iterLimits := g.cfg.limits
+					if remainingScanSteps < 1 {
+						return fmt.Errorf("%w: free-busy recurrence scan exceeded MaxRecurrenceScanSteps (%d)", ErrLimitExceeded, g.cfg.limits.MaxRecurrenceScanSteps)
+					}
+					iterLimits.MaxRecurrenceScanSteps = remainingScanSteps
+					var it *EventIterator
+					var err error
+					if uid != "" {
+						it, err = NewEventIterator(obj, uid, g.timeZone, WithLimits(iterLimits))
+					} else {
+						it, err = newEventIteratorFromEvents(obj.Component, []*Component{comp}, g.timeZone, WithLimits(iterLimits))
+					}
 					if err != nil {
 						if err == ErrNoInstances {
 							continue
@@ -371,19 +438,37 @@ func (g *FreeBusyGenerator) calculateBusy(fbData *FreeBusyData) error {
 					if err := it.Err(); err != nil {
 						return err
 					}
-					remaining := g.cfg.limits.MaxRecurrences
-					for it.Valid() && remaining > 0 {
-						remaining--
+					for it.Valid() {
+						totalRecurOccurrences++
+						if totalRecurOccurrences > g.cfg.limits.MaxRecurrences {
+							return ErrMaxInstancesExceeded
+						}
 						st := it.DTStart()
 						if st.After(g.end) {
 							break
 						}
-						times = append(times, span{start: st, end: it.DTEnd()})
+						en := it.DTEnd()
+						if !en.Before(g.start) {
+							occType, occBusy := masterType, masterBusy
+							if it.currentOveride != nil {
+								occType, occBusy = freeBusyTypeForEvent(it.currentOveride)
+							}
+							if occBusy {
+								if err := addInterval(st.Unix(), en.Unix(), occType); err != nil {
+									return err
+								}
+							}
+						}
 						it.Next()
 					}
 					if err := it.Err(); err != nil {
 						return err
 					}
+					used := it.scanSteps
+					if rr, ok := it.recurIter.(*RRuleIterator); ok && rr.scanSteps > used {
+						used = rr.scanSteps
+					}
+					remainingScanSteps -= used
 				} else {
 					dtStartProp := comp.GetProperty("DTSTART")
 					if dtStartProp == nil {
@@ -414,14 +499,11 @@ func (g *FreeBusyGenerator) calculateBusy(fbData *FreeBusyData) error {
 						// Zero-duration event skipped, matching sabre/vobject.
 						continue
 					}
-					times = append(times, span{start: st, end: en})
-				}
-
-				for _, sp := range times {
-					if sp.start.After(g.end) || sp.end.Before(g.start) {
-						break
+					if !st.After(g.end) && !en.Before(g.start) {
+						if err := addInterval(st.Unix(), en.Unix(), masterType); err != nil {
+							return err
+						}
 					}
-					fbData.Add(sp.start.Unix(), sp.end.Unix(), fbType)
 				}
 
 			case "VFREEBUSY":
@@ -458,7 +540,9 @@ func (g *FreeBusyGenerator) calculateBusy(fbData *FreeBusyData) error {
 						if g.start.After(en) || g.end.Before(st) {
 							continue
 						}
-						fbData.Add(st.Unix(), en.Unix(), fbType)
+						if err := addInterval(st.Unix(), en.Unix(), fbType); err != nil {
+							return err
+						}
 					}
 				}
 			}
