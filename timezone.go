@@ -12,6 +12,7 @@ import (
 
 var (
 	reGMTOffset     = regexp.MustCompile(`^GMT([+\-])([0-9]{2})([0-9]{2})$`)
+	reColonOffset   = regexp.MustCompile(`^([+\-])([0-9]{2}):([0-9]{2})$`)
 	reMSPrefixColon = regexp.MustCompile(`^\((?:UTC|GMT)[+\-]\d{2}:\d{2}\) (.*)$`)
 	reMSPrefixDot   = regexp.MustCompile(`^\((?:UTC|GMT)[+\-]\d{2}\.\d{2}\) (.*)$`)
 )
@@ -110,6 +111,18 @@ func findFromTimezoneIdentifier(tzid string) *time.Location {
 			// Match PHP's DateTimeZone("GMT+0200")->getName() == "+02:00".
 			zoneName := fmt.Sprintf("%s%s:%s", m[1], m[2], m[3])
 			return time.FixedZone(zoneName, offset)
+		}
+		return nil
+	}
+	if m := reColonOffset.FindStringSubmatch(tzid); m != nil {
+		hours, _ := strconv.Atoi(m[2])
+		mins, _ := strconv.Atoi(m[3])
+		if hours <= 23 && mins <= 59 {
+			offset := hours*3600 + mins*60
+			if m[1] == "-" {
+				offset = -offset
+			}
+			return time.FixedZone(tzid, offset)
 		}
 		return nil
 	}

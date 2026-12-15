@@ -91,6 +91,17 @@ func (b *ITipBroker) ProcessMessage(msg *ITipMessage, existing *VCalendar) (*VCa
 		if msg.Message == nil {
 			return nil, nil
 		}
+		incomingEvents := msg.Message.SelectComponents("VEVENT")
+		if len(incomingEvents) == 0 {
+			return nil, fmt.Errorf("%w: incoming iTIP REQUEST contains no VEVENT", ErrITip)
+		}
+		if msg.UID != "" {
+			for _, ev := range incomingEvents {
+				if uid := ev.GetString("UID"); uid != "" && uid != msg.UID {
+					return nil, fmt.Errorf("%w: incoming REQUEST VEVENT UID %q does not match message UID %q", ErrITip, uid, msg.UID)
+				}
+			}
+		}
 		if existing != nil && msg.UID != "" {
 			for _, ev := range existing.SelectComponents("VEVENT") {
 				if uid := ev.GetString("UID"); uid != "" && uid != msg.UID {
@@ -116,6 +127,18 @@ func (b *ITipBroker) ProcessMessage(msg *ITipMessage, existing *VCalendar) (*VCa
 func (b *ITipBroker) ProcessMessageRequest(msg *ITipMessage, existing *VCalendar) *VCalendar {
 	if msg == nil || msg.Message == nil {
 		return existing
+	}
+	// Validate incoming event set and UIDs before staging or mutating existing.
+	incomingEvents := msg.Message.SelectComponents("VEVENT")
+	if len(incomingEvents) == 0 {
+		return existing
+	}
+	if msg.UID != "" {
+		for _, ev := range incomingEvents {
+			if uid := ev.GetString("UID"); uid != "" && uid != msg.UID {
+				return existing
+			}
+		}
 	}
 	// Stage cloned components before mutating existing so an empty/invalid
 	// message never strips existing components.
@@ -204,6 +227,11 @@ func (b *ITipBroker) ProcessMessageReply(msg *ITipMessage, existing *VCalendar) 
 		}
 	}
 
+	type stagedUpdate struct {
+		ev       *Component
+		partstat string
+	}
+	var updates []stagedUpdate
 	var masterObj *Component
 	for _, ev := range existing.SelectComponents("VEVENT") {
 		recurID := "master"
@@ -218,23 +246,7 @@ func (b *ITipBroker) ProcessMessageReply(msg *ITipMessage, existing *VCalendar) 
 		if !ok {
 			continue
 		}
-		foundAttendee := false
-		for _, att := range ev.SelectProperties("ATTENDEE") {
-			if att.Value() == msg.Sender {
-				foundAttendee = true
-				att.SetParam("PARTSTAT", partstat)
-				att.SetParam("SCHEDULE-STATUS", requestStatus)
-				att.DeleteParam("RSVP")
-				break
-			}
-		}
-		if !foundAttendee {
-			att := ev.AddProperty("ATTENDEE", msg.Sender)
-			att.SetParam("PARTSTAT", partstat)
-			if msg.SenderName != "" {
-				att.SetParam("CN", msg.SenderName)
-			}
-		}
+		updates = append(updates, stagedUpdate{ev: ev, partstat: partstat})
 		delete(instances, recurID)
 	}
 
@@ -243,7 +255,9 @@ func (b *ITipBroker) ProcessMessageReply(msg *ITipMessage, existing *VCalendar) 
 	}
 
 	// Materialize replies for recurrence instances not yet in existing in a
-	// single EventIterator pass (avoiding repeated full-event cloning).
+	// single EventIterator pass, staging all new overrides and checking
+	// component/byte budgets before mutating existing.
+	var stagedOverrides []*Component
 	if len(instances) > 0 {
 		pendingTS := make(map[int64]string, len(instances))
 		for recurIDStr, partstat := range instances {
@@ -254,48 +268,91 @@ func (b *ITipBroker) ProcessMessageReply(msg *ITipMessage, existing *VCalendar) 
 		if len(pendingTS) > 0 {
 			it, err := NewEventIterator(existing, msg.UID, nil, WithLimits(b.cfg.limits))
 			if err != nil {
-				if errors.Is(err, ErrNoInstances) {
-					return existing, nil
+				if !errors.Is(err, ErrNoInstances) {
+					return nil, err
 				}
-				return nil, err
-			}
-			maxIter := 1000
-			if b.cfg.limits.MaxRecurrences < maxIter {
-				maxIter = b.cfg.limits.MaxRecurrences
-			}
-			for steps := 0; it.Valid() && steps < maxIter && len(pendingTS) > 0; steps++ {
-				ts := it.DTStart().Unix()
-				if partstat, matched := pendingTS[ts]; matched {
-					matchedObj := it.EventObject()
-					if matchedObj != nil {
-						matchedObj.Remove("RRULE")
-						matchedObj.Remove("EXDATE")
-						matchedObj.Remove("RDATE")
-						foundAttendee := false
-						for _, att := range matchedObj.SelectProperties("ATTENDEE") {
-							if att.Value() == msg.Sender {
-								foundAttendee = true
+			} else {
+				baseComps, baseProps, baseBytes := estimateComponentStats(existing.Component)
+				maxBytes := b.cfg.limits.MaxInputBytes * 4
+				if maxBytes < b.cfg.limits.MaxInputBytes {
+					maxBytes = b.cfg.limits.MaxInputBytes
+				}
+				maxIter := 1000
+				if b.cfg.limits.MaxRecurrences < maxIter {
+					maxIter = b.cfg.limits.MaxRecurrences
+				}
+				for steps := 0; it.Valid() && steps < maxIter && len(pendingTS) > 0; steps++ {
+					ts := it.DTStart().Unix()
+					if partstat, matched := pendingTS[ts]; matched {
+						// Reserve master clone cost before materializing.
+						mc, mp, mb := estimateComponentStats(masterObj)
+						baseComps += mc
+						baseProps += mp
+						baseBytes += mb
+						if baseComps > b.cfg.limits.MaxComponents {
+							return nil, fmt.Errorf("%w: reply override materialization exceeds MaxComponents (%d)", ErrLimitExceeded, b.cfg.limits.MaxComponents)
+						}
+						if baseProps > b.cfg.limits.MaxProperties {
+							return nil, fmt.Errorf("%w: reply override materialization exceeds MaxProperties (%d)", ErrLimitExceeded, b.cfg.limits.MaxProperties)
+						}
+						if baseBytes > maxBytes {
+							return nil, fmt.Errorf("%w: reply override materialization exceeds clone byte budget (%d)", ErrLimitExceeded, maxBytes)
+						}
+						matchedObj := it.EventObject()
+						if matchedObj != nil {
+							matchedObj.Remove("RRULE")
+							matchedObj.Remove("EXDATE")
+							matchedObj.Remove("RDATE")
+							foundAttendee := false
+							for _, att := range matchedObj.SelectProperties("ATTENDEE") {
+								if att.Value() == msg.Sender {
+									foundAttendee = true
+									att.SetParam("PARTSTAT", partstat)
+									break
+								}
+							}
+							if !foundAttendee {
+								att := matchedObj.AddProperty("ATTENDEE", msg.Sender)
 								att.SetParam("PARTSTAT", partstat)
-								break
+								if msg.SenderName != "" {
+									att.SetParam("CN", msg.SenderName)
+								}
 							}
+							stagedOverrides = append(stagedOverrides, matchedObj)
 						}
-						if !foundAttendee {
-							att := matchedObj.AddProperty("ATTENDEE", msg.Sender)
-							att.SetParam("PARTSTAT", partstat)
-							if msg.SenderName != "" {
-								att.SetParam("CN", msg.SenderName)
-							}
-						}
-						existing.Add(matchedObj)
+						delete(pendingTS, ts)
 					}
-					delete(pendingTS, ts)
+					it.Next()
 				}
-				it.Next()
-			}
-			if err := it.Err(); err != nil {
-				return nil, err
+				if err := it.Err(); err != nil {
+					return nil, err
+				}
 			}
 		}
+	}
+
+	// Commit staged updates and materialized overrides only after all scans succeed.
+	for _, u := range updates {
+		foundAttendee := false
+		for _, att := range u.ev.SelectProperties("ATTENDEE") {
+			if att.Value() == msg.Sender {
+				foundAttendee = true
+				att.SetParam("PARTSTAT", u.partstat)
+				att.SetParam("SCHEDULE-STATUS", requestStatus)
+				att.DeleteParam("RSVP")
+				break
+			}
+		}
+		if !foundAttendee {
+			att := u.ev.AddProperty("ATTENDEE", msg.Sender)
+			att.SetParam("PARTSTAT", u.partstat)
+			if msg.SenderName != "" {
+				att.SetParam("CN", msg.SenderName)
+			}
+		}
+	}
+	for _, ov := range stagedOverrides {
+		existing.Add(ov)
 	}
 
 	return existing, nil

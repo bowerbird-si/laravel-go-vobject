@@ -602,3 +602,112 @@ func TestITipReplyMaterializeOverrideAndHardening(t *testing.T) {
 		t.Fatalf("yielded %d calendars, want 3", yielded)
 	}
 }
+
+func TestRecheckRegressions(t *testing.T) {
+	t.Run("COUNT=1 does not fail scan limit on exhaustion", func(t *testing.T) {
+		ics := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:c1\r\nDTSTART:20260105T090000Z\r\nRRULE:FREQ=DAILY;BYDAY=MO,TU;COUNT=1\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+		cal, err := vobject.ReadVCalendar(strings.NewReader(ics))
+		if err != nil {
+			t.Fatalf("ReadVCalendar: %v", err)
+		}
+		it, err := vobject.NewEventIterator(cal, "c1", time.UTC, vobject.WithLimits(vobject.Limits{MaxRecurrenceScanSteps: 1}))
+		if err != nil {
+			t.Fatalf("NewEventIterator COUNT=1 with scan limit 1 failed: %v", err)
+		}
+		if !it.Valid() || it.DTStart().Format("20060102T150405Z") != "20260105T090000Z" {
+			t.Fatalf("unexpected first instance: valid=%v start=%v", it.Valid(), it.DTStart())
+		}
+	})
+
+	t.Run("Recurring GMT+0200 event expands to accurate UTC", func(t *testing.T) {
+		ics := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:off-1\r\nDTSTART;TZID=GMT+0200:20260110T090000\r\nDTEND;TZID=GMT+0200:20260110T100000\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+		cal, err := vobject.ReadVCalendar(strings.NewReader(ics))
+		if err != nil {
+			t.Fatalf("ReadVCalendar: %v", err)
+		}
+		exp, err := cal.Expand(
+			time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC),
+			time.UTC,
+		)
+		if err != nil {
+			t.Fatalf("Expand: %v", err)
+		}
+		evs := exp.SelectComponents("VEVENT")
+		if len(evs) != 2 || evs[0].GetString("DTSTART") != "20260110T070000Z" || evs[1].GetString("DTSTART") != "20260111T070000Z" {
+			t.Fatalf("unexpected expanded GMT+0200 starts: %v", evs)
+		}
+	})
+
+	t.Run("Unsorted RDATE included in FreeBusyGenerator", func(t *testing.T) {
+		ics := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:rd-unsorted\r\nDTSTART:20260201T100000Z\r\nDTEND:20260201T110000Z\r\nRDATE:20260210T100000Z,20260203T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+		cal, err := vobject.ReadVCalendar(strings.NewReader(ics))
+		if err != nil {
+			t.Fatalf("ReadVCalendar: %v", err)
+		}
+		gen, err := vobject.NewFreeBusyGenerator(
+			time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC),
+			time.Date(2026, 2, 5, 0, 0, 0, 0, time.UTC),
+			time.UTC,
+		)
+		if err != nil {
+			t.Fatalf("NewFreeBusyGenerator: %v", err)
+		}
+		gen.SetObjects(cal)
+		res, err := gen.Result()
+		if err != nil {
+			t.Fatalf("Result: %v", err)
+		}
+		var slots []string
+		for _, p := range res.GetComponent("VFREEBUSY").SelectProperties("FREEBUSY") {
+			slots = append(slots, p.Value())
+		}
+		if len(slots) != 2 || slots[1] != "20260203T100000Z/20260203T110000Z" {
+			t.Fatalf("unsorted RDATE Feb 3 missing: got %v", slots)
+		}
+	})
+
+	t.Run("OptionStrictSingle allows trailing space/tab-only lines", func(t *testing.T) {
+		ics := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n \t \r\n\t\r\n"
+		if _, err := vobject.ReadString(ics, vobject.WithStrictSingle()); err != nil {
+			t.Fatalf("expected trailing whitespace-only lines to pass OptionStrictSingle, got %v", err)
+		}
+	})
+
+	t.Run("JSON and XML reject reserved BEGIN/END property names and deduplicate RRULE keys", func(t *testing.T) {
+		if _, err := vobject.ReadJSONString(`["vcalendar",[["begin",{},"text","VEVENT"]],[]]`); !errors.Is(err, vobject.ErrParse) {
+			t.Fatalf("expected ErrParse for JSON BEGIN property, got %v", err)
+		}
+		if _, err := vobject.ReadXMLString(`<icalendar xmlns="urn:ietf:params:xml:ns:icalendar-2.0"><vcalendar><properties><end><text>VCALENDAR</text></end></properties></vcalendar></icalendar>`); !errors.Is(err, vobject.ErrParse) {
+			t.Fatalf("expected ErrParse for XML END property, got %v", err)
+		}
+		doc, err := vobject.ReadJSONString(`["vcalendar",[["version",{},"text","2.0"]],[["vevent",[["rrule",{},"recur",{"freq":"DAILY","FREQ":"WEEKLY"}]],[]]]]`)
+		if err != nil {
+			t.Fatalf("ReadJSONString: %v", err)
+		}
+		if got := doc.GetComponent("VEVENT").GetString("RRULE"); got != "FREQ=WEEKLY" {
+			t.Fatalf("duplicate-case RRULE serialized as %q, want FREQ=WEEKLY", got)
+		}
+	})
+
+	t.Run("ProcessMessageRequest empty calendar does not wipe existing and VERSION SetValue invalidates cache", func(t *testing.T) {
+		existing, _ := vobject.ReadVCalendar(strings.NewReader("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:keep-1\r\nDTSTART:20260101T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"))
+		emptyReq := vobject.NewVCalendar()
+		broker := vobject.NewITipBroker()
+		if _, err := broker.ProcessMessage(&vobject.ITipMessage{UID: "keep-1", Component: "VEVENT", Method: "REQUEST", Message: emptyReq}, existing); !errors.Is(err, vobject.ErrITip) {
+			t.Fatalf("expected ErrITip for empty REQUEST, got %v", err)
+		}
+		if len(existing.SelectComponents("VEVENT")) != 1 {
+			t.Fatalf("existing VEVENT was wiped by empty REQUEST")
+		}
+
+		card := vobject.NewVCard()
+		if card.DocumentType() != vobject.VCard40 {
+			t.Fatalf("want VCard40, got %v", card.DocumentType())
+		}
+		card.GetProperty("VERSION").SetValue("3.0")
+		if card.DocumentType() != vobject.VCard30 {
+			t.Fatalf("VERSION.SetValue did not invalidate cache: got %v", card.DocumentType())
+		}
+	})
+}

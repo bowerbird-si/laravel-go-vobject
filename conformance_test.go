@@ -235,8 +235,17 @@ func TestConformanceManifestIntegrity(t *testing.T) {
 			totalCases++
 		}
 	}
-	if totalCases != 100 {
-		t.Fatalf("total conformance cases = %d, want 100", totalCases)
+	reCount := regexp.MustCompile(`(?m)^count\s*=\s*(\d+)\s*$`)
+	cm := reCount.FindStringSubmatch(string(rawParity))
+	if cm == nil {
+		t.Fatalf("missing [fixtures] count in parity.toml")
+	}
+	wantCount := 0
+	for i := 0; i < len(cm[1]); i++ {
+		wantCount = wantCount*10 + int(cm[1][i]-'0')
+	}
+	if totalCases != wantCount {
+		t.Fatalf("total conformance cases = %d, want %d (from parity.toml)", totalCases, wantCount)
 	}
 	for id, status := range declared {
 		if status == "covered" && coveredAbilities[id] == 0 {

@@ -156,13 +156,25 @@ func (p *MimeDirParser) Parse() (*Component, error) {
 	}
 	if strictSingle {
 		// Consume the rest of the stream under MaxInputBytes and reject any
-		// trailing non-whitespace content.
-		extra, err := p.readLine()
-		if err == nil {
-			return nil, fmt.Errorf("%w: unexpected trailing data after END:%s: %q", ErrParse, p.root.Name, extra)
+		// trailing non-whitespace content (allowing empty and space/tab-only lines).
+		if p.hasLineBuffer {
+			if strings.TrimSpace(p.lineBuffer) != "" {
+				return nil, fmt.Errorf("%w: unexpected trailing data after END:%s: %q", ErrParse, p.root.Name, p.lineBuffer)
+			}
+			p.lineBuffer = ""
+			p.hasLineBuffer = false
 		}
-		if err != ErrEOF {
-			return nil, err
+		for {
+			raw, ok, err := p.readPhysicalLine()
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				break
+			}
+			if strings.TrimSpace(raw) != "" {
+				return nil, fmt.Errorf("%w: unexpected trailing data after END:%s: %q", ErrParse, p.root.Name, raw)
+			}
 		}
 	}
 	return p.root, nil
@@ -319,6 +331,12 @@ func (p *MimeDirParser) readLine() (string, error) {
 			break
 		}
 		if nextLine[0] == ' ' || nextLine[0] == '\t' {
+			// Under OptionStrictSingle, do not fold trailing whitespace-only
+			// lines into the root END: terminator line.
+			if (p.cfg.parseOptions&OptionStrictSingle) != 0 && p.root != nil &&
+				strings.EqualFold(line, "END:"+p.root.Name) && strings.TrimSpace(nextLine) == "" {
+				continue
+			}
 			cont := nextLine[1:]
 			if unfolded.Len()+len(cont) > maxUnfolded {
 				return "", fmt.Errorf("%w: unfolded line exceeds MaxUnfoldedPropertyBytes (%d)", ErrLimitExceeded, maxUnfolded)

@@ -100,7 +100,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-vobject/blob/main/doc
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-47 tests · 100 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
+48 tests · 100 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

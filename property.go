@@ -445,6 +445,7 @@ func (p *Property) Parts() []string {
 //
 // PHP equivalent: Sabre\VObject\Property::setValue.
 func (p *Property) SetValue(v string) {
+	p.invalidateVersionCache()
 	p.hasValue = true
 	p.subParts = nil
 	switch p.kind {
@@ -475,6 +476,7 @@ func (p *Property) SetValue(v string) {
 //
 // PHP equivalent: Sabre\VObject\Property::setParts.
 func (p *Property) SetParts(parts []string) {
+	p.invalidateVersionCache()
 	p.subParts = nil
 	if len(parts) == 0 {
 		p.hasValue = false
@@ -903,6 +905,13 @@ func exactBase64DecodedLen(s string) int {
 	return decoded
 }
 
+func (p *Property) invalidateVersionCache() {
+	if p != nil && p.Name == "VERSION" && p.root != nil && p.root.Name == "VCARD" {
+		p.root.cachedVCardVersion = 0
+		p.root.cachedVCardVersionSet = false
+	}
+}
+
 func isSafeMimeToken(s string) bool {
 	if len(s) == 0 || len(s) > 256 {
 		return false
@@ -973,6 +982,7 @@ func escapeTextPart(s string) string {
 //
 // PHP equivalent: Sabre\VObject\Property::setRawMimeDirValue.
 func (p *Property) SetRawMimeDirValue(val string) error {
+	p.invalidateVersionCache()
 	p.hasValue = true
 	p.subParts = nil
 	switch p.kind {

@@ -274,7 +274,8 @@ func (p *xmlDocParser) parseProperties(parent *Component, elements []*xmlNode, g
 			continue
 		}
 
-		if !isSafeMimeToken(local) {
+		propName := strings.ToUpper(local)
+		if !isSafeMimeToken(local) || propName == "BEGIN" || propName == "END" {
 			return fmt.Errorf("%w: invalid XML property name %q", ErrParse, local)
 		}
 		if err := p.checkPropCount(); err != nil {
@@ -283,8 +284,6 @@ func (p *xmlDocParser) parseProperties(parent *Component, elements []*xmlNode, g
 		if err := p.chargeBytes(len(groupName) + len(local)); err != nil {
 			return err
 		}
-
-		propName := strings.ToUpper(local)
 		type xmlParam struct {
 			name string
 			vals []string
@@ -591,7 +590,11 @@ func WriteXML(node Node) (string, error) {
 	if comp.limits.MaxXMLTokens > 0 {
 		limits = comp.limits
 	}
-	w := &xmlWriter{limits: limits}
+	maxFragTotal := limits.MaxInputBytes * 2
+	if maxFragTotal < limits.MaxInputBytes {
+		maxFragTotal = limits.MaxInputBytes
+	}
+	w := &xmlWriter{limits: limits, maxXMLPropBytes: maxFragTotal}
 	w.b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
 	if comp.Name == "VCALENDAR" {
 		w.openTag("icalendar", `xmlns="`+XCalNamespace+`"`)
@@ -610,9 +613,11 @@ func WriteXML(node Node) (string, error) {
 }
 
 type xmlWriter struct {
-	b      strings.Builder
-	depth  int
-	limits Limits
+	b               strings.Builder
+	depth           int
+	limits          Limits
+	xmlPropUsed     int
+	maxXMLPropBytes int
 }
 
 func (w *xmlWriter) indent() {
@@ -742,10 +747,14 @@ func (w *xmlWriter) writeXCard(c *Component) error {
 				if el.name.Space == "" || el.name.Space == XCardNamespace || el.name.Space == XCalNamespace {
 					return fmt.Errorf("%w: XML property must use a foreign namespace", ErrInvalidData)
 				}
-				used := 0
-				safeFrag, err := renderForeignXMLElementBounded(el, "", &used, w.limits.MaxUnfoldedPropertyBytes)
+				perPropUsed := 0
+				safeFrag, err := renderForeignXMLElementBounded(el, "", &perPropUsed, w.limits.MaxUnfoldedPropertyBytes)
 				if err != nil {
 					return err
+				}
+				w.xmlPropUsed += len(safeFrag)
+				if w.maxXMLPropBytes > 0 && w.xmlPropUsed > w.maxXMLPropBytes {
+					return fmt.Errorf("%w: total XML property output exceeds budget (%d bytes)", ErrLimitExceeded, w.maxXMLPropBytes)
 				}
 				w.indent()
 				w.b.WriteString(safeFrag)

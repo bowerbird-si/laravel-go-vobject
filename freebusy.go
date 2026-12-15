@@ -235,18 +235,19 @@ func (g *FreeBusyGenerator) Result() (*VCalendar, error) {
 		}
 		return nil
 	}
+	remainingScanSteps := g.cfg.limits.MaxRecurrenceScanSteps
 	if g.vavailability != nil {
-		if err := g.calculateAvailability(fbData, g.vavailability, addInterval); err != nil {
+		if err := g.calculateAvailability(fbData, g.vavailability, addInterval, &remainingScanSteps); err != nil {
 			return nil, err
 		}
 	}
-	if err := g.calculateBusy(fbData, addInterval); err != nil {
+	if err := g.calculateBusy(fbData, addInterval, &remainingScanSteps); err != nil {
 		return nil, err
 	}
 	return g.generateCalendar(fbData), nil
 }
 
-func (g *FreeBusyGenerator) calculateAvailability(fbData *FreeBusyData, vavailCal *VCalendar, addInterval func(int64, int64, string) error) error {
+func (g *FreeBusyGenerator) calculateAvailability(fbData *FreeBusyData, vavailCal *VCalendar, addInterval func(int64, int64, string) error, remainingScanSteps *int) error {
 	comps := vavailCal.SelectComponents("VAVAILABILITY")
 	if len(comps) == 0 {
 		return nil
@@ -336,7 +337,12 @@ func (g *FreeBusyGenerator) calculateAvailability(fbData *FreeBusyData, vavailCa
 			}
 
 			if rruleProp := avail.GetProperty("RRULE"); rruleProp != nil {
-				rr, err := NewRRuleIteratorFromMap(rruleProp.RecurParts(), *aStart, WithLimits(g.cfg.limits))
+				if *remainingScanSteps < 1 {
+					return fmt.Errorf("%w: availability recurrence scan exceeded MaxRecurrenceScanSteps (%d)", ErrLimitExceeded, g.cfg.limits.MaxRecurrenceScanSteps)
+				}
+				iterLimits := g.cfg.limits
+				iterLimits.MaxRecurrenceScanSteps = *remainingScanSteps
+				rr, err := NewRRuleIteratorFromMap(rruleProp.RecurParts(), *aStart, WithLimits(iterLimits))
 				if err != nil {
 					return err
 				}
@@ -367,6 +373,7 @@ func (g *FreeBusyGenerator) calculateAvailability(fbData *FreeBusyData, vavailCa
 				if err := rr.Err(); err != nil {
 					return err
 				}
+				*remainingScanSteps -= rr.scanSteps
 			}
 		}
 	}
@@ -389,54 +396,60 @@ func freeBusyTypeForEvent(ev *Component) (string, bool) {
 	return fbType, true
 }
 
-func (g *FreeBusyGenerator) calculateBusy(fbData *FreeBusyData, addInterval func(int64, int64, string) error) error {
+func (g *FreeBusyGenerator) calculateBusy(fbData *FreeBusyData, addInterval func(int64, int64, string) error, remainingScanSteps *int) error {
 	totalRecurOccurrences := 0
-	remainingScanSteps := g.cfg.limits.MaxRecurrenceScanSteps
 
 	for _, obj := range g.objects {
 		if obj == nil || obj.Component == nil {
 			continue
 		}
+		// Pre-index VEVENTs by UID once per calendar object (O(N) instead of O(N^2)).
+		eventsByUID := make(map[string][]*Component)
+		hasOverrideUID := make(map[string]bool)
+		for _, ev := range obj.SelectComponents("VEVENT") {
+			uid := ev.GetString("UID")
+			if uid != "" {
+				eventsByUID[uid] = append(eventsByUID[uid], ev)
+				if ev.Has("RECURRENCE-ID") {
+					hasOverrideUID[uid] = true
+				}
+			}
+		}
+
 		for _, comp := range obj.GetBaseComponents("") {
 			switch comp.Name {
 			case "VEVENT":
 				masterType, masterBusy := freeBusyTypeForEvent(comp)
-				hasOverrides := false
 				uid := comp.GetString("UID")
-				if uid != "" {
-					for _, sib := range obj.GetByUID(uid) {
-						if sib != comp && sib.Name == "VEVENT" && sib.Has("RECURRENCE-ID") {
-							hasOverrides = true
-							break
-						}
-					}
-				}
+				hasOverrides := uid != "" && hasOverrideUID[uid]
 				if !masterBusy && !hasOverrides {
 					continue
 				}
 
 				if comp.Has("RRULE") || comp.Has("RDATE") || hasOverrides {
 					iterLimits := g.cfg.limits
-					if remainingScanSteps < 1 {
+					if *remainingScanSteps < 1 {
 						return fmt.Errorf("%w: free-busy recurrence scan exceeded MaxRecurrenceScanSteps (%d)", ErrLimitExceeded, g.cfg.limits.MaxRecurrenceScanSteps)
 					}
-					iterLimits.MaxRecurrenceScanSteps = remainingScanSteps
-					var it *EventIterator
-					var err error
-					if uid != "" {
-						it, err = NewEventIterator(obj, uid, g.timeZone, WithLimits(iterLimits))
-					} else {
-						it, err = newEventIteratorFromEvents(obj.Component, []*Component{comp}, g.timeZone, WithLimits(iterLimits))
+					iterLimits.MaxRecurrenceScanSteps = *remainingScanSteps
+					evGroup := []*Component{comp}
+					if uid != "" && len(eventsByUID[uid]) > 0 {
+						evGroup = eventsByUID[uid]
 					}
+					it, initUsed, err := newEventIteratorWithSteps(obj.Component, evGroup, g.timeZone, WithLimits(iterLimits))
 					if err != nil {
+						*remainingScanSteps -= initUsed
 						if err == ErrNoInstances {
 							continue
 						}
 						return err
 					}
-					it.FastForward(g.start)
-					if err := it.Err(); err != nil {
-						return err
+					_, isRDate := it.recurIter.(*RDateIterator)
+					if !isRDate {
+						it.FastForward(g.start)
+						if err := it.Err(); err != nil {
+							return err
+						}
 					}
 					for it.Valid() {
 						totalRecurOccurrences++
@@ -445,6 +458,10 @@ func (g *FreeBusyGenerator) calculateBusy(fbData *FreeBusyData, addInterval func
 						}
 						st := it.DTStart()
 						if st.After(g.end) {
+							if isRDate {
+								it.Next()
+								continue
+							}
 							break
 						}
 						en := it.DTEnd()
@@ -464,11 +481,7 @@ func (g *FreeBusyGenerator) calculateBusy(fbData *FreeBusyData, addInterval func
 					if err := it.Err(); err != nil {
 						return err
 					}
-					used := it.scanSteps
-					if rr, ok := it.recurIter.(*RRuleIterator); ok && rr.scanSteps > used {
-						used = rr.scanSteps
-					}
-					remainingScanSteps -= used
+					*remainingScanSteps -= it.usedScanSteps()
 				} else {
 					dtStartProp := comp.GetProperty("DTSTART")
 					if dtStartProp == nil {

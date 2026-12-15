@@ -313,7 +313,7 @@ func (p *jsonParser) parseProperty(jProp []any) (*Property, error) {
 	}
 
 	basePropName := strings.ToUpper(rawName)
-	if !isSafeMimeToken(basePropName) {
+	if !isSafeMimeToken(basePropName) || basePropName == "BEGIN" || basePropName == "END" {
 		return nil, fmt.Errorf("%w: invalid property name %q", ErrParse, rawName)
 	}
 	fullPropName := basePropName
@@ -589,7 +589,9 @@ func (p *Property) setJSONValues(values []any) error {
 				return fmt.Errorf("%w: invalid RRULE key %q", ErrParse, k)
 			}
 			ku := strings.ToUpper(k)
-			order = append(order, ku)
+			if _, exists := rec[ku]; !exists {
+				order = append(order, ku)
+			}
 			v := objMap[k]
 			switch tv := v.(type) {
 			case []any:
@@ -619,10 +621,11 @@ func (p *Property) setJSONValues(values []any) error {
 					return fmt.Errorf("%w: invalid RRULE value in %s", ErrParse, ku)
 				}
 				if strings.Contains(s, ",") {
-					split := strings.Split(s, ",")
-					if totalRecurParts+len(split) > maxParts {
+					count := strings.Count(s, ",") + 1
+					if totalRecurParts+count > maxParts {
 						return fmt.Errorf("%w: property %s exceeds MaxPropertyParts (%d)", ErrLimitExceeded, p.Name, maxParts)
 					}
+					split := strings.Split(s, ",")
 					totalRecurParts += len(split)
 					rec[ku] = split
 				} else {

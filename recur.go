@@ -335,6 +335,13 @@ func (it *RRuleIterator) Next() {
 	if !it.hasCurrent || it.err != nil {
 		return
 	}
+	// If COUNT is already satisfied by the current occurrence, exhaust cleanly
+	// without charging scan budget or searching for an unnecessary next date.
+	if it.count != nil && it.counter+1 >= *it.count {
+		it.counter++
+		it.hasCurrent = false
+		return
+	}
 	if !it.checkScanBudget() {
 		return
 	}
@@ -1119,12 +1126,17 @@ func NewEventIteratorFromEvents(events []*Component, loc *time.Location, opts ..
 }
 
 func newEventIteratorFromEvents(sourceCal *Component, events []*Component, loc *time.Location, opts ...Option) (*EventIterator, error) {
+	it, _, err := newEventIteratorWithSteps(sourceCal, events, loc, opts...)
+	return it, err
+}
+
+func newEventIteratorWithSteps(sourceCal *Component, events []*Component, loc *time.Location, opts ...Option) (*EventIterator, int, error) {
 	if len(events) == 0 {
-		return nil, fmt.Errorf("%w: no VEVENT components provided", ErrInvalidArgument)
+		return nil, 0, fmt.Errorf("%w: no VEVENT components provided", ErrInvalidArgument)
 	}
 	cfg, err := resolveOptions(opts)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if !cfg.limitsSet && sourceCal != nil && sourceCal.limits.MaxRecurrences > 0 {
 		cfg.limits = sourceCal.limits
@@ -1153,7 +1165,7 @@ func newEventIteratorFromEvents(sourceCal *Component, events []*Component, loc *
 		if recID := ev.GetProperty("RECURRENCE-ID"); recID != nil {
 			dt, err := recID.dateTimeWithCalendar(loc, sourceCal)
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			it.exceptions[dt.Unix()] = true
 			it.overrides = append(it.overrides, ev)
@@ -1164,7 +1176,7 @@ func newEventIteratorFromEvents(sourceCal *Component, events []*Component, loc *
 
 	if it.masterEvent == nil {
 		if len(it.overrides) == 0 {
-			return nil, fmt.Errorf("%w: no master or overridden event found", ErrInvalidArgument)
+			return nil, 0, fmt.Errorf("%w: no master or overridden event found", ErrInvalidArgument)
 		}
 		it.masterEvent = it.overrides[0]
 		it.overrides = it.overrides[1:]
@@ -1172,11 +1184,11 @@ func newEventIteratorFromEvents(sourceCal *Component, events []*Component, loc *
 
 	dtStartProp := it.masterEvent.GetProperty("DTSTART")
 	if dtStartProp == nil {
-		return nil, fmt.Errorf("%w: VEVENT is missing DTSTART", ErrInvalidData)
+		return nil, 0, fmt.Errorf("%w: VEVENT is missing DTSTART", ErrInvalidData)
 	}
 	startDate, err := dtStartProp.dateTimeWithCalendar(loc, sourceCal)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	it.startDate = startDate
 	it.allDay = !dtStartProp.HasTime()
@@ -1184,7 +1196,7 @@ func newEventIteratorFromEvents(sourceCal *Component, events []*Component, loc *
 	for _, exProp := range it.masterEvent.SelectProperties("EXDATE") {
 		dts, err := exProp.dateTimesWithCalendar(loc, sourceCal)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		for _, dt := range dts {
 			it.exceptions[dt.Unix()] = true
@@ -1196,22 +1208,22 @@ func newEventIteratorFromEvents(sourceCal *Component, events []*Component, loc *
 	if dtEndProp := it.masterEvent.GetProperty("DTEND"); dtEndProp != nil {
 		endDate, err := dtEndProp.dateTimeWithCalendar(loc, sourceCal)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		diffSec := endDate.Unix() - startDate.Unix()
 		if diffSec > maxDurationSeconds || diffSec < -maxDurationSeconds {
-			return nil, fmt.Errorf("%w: event duration exceeds representable range", ErrInvalidData)
+			return nil, 0, fmt.Errorf("%w: event duration exceeds representable range", ErrInvalidData)
 		}
 		it.eventDuration = time.Duration(diffSec) * time.Second
 	} else if durProp := it.masterEvent.GetProperty("DURATION"); durProp != nil {
 		d, err := durProp.Duration()
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		endDate := d.AddTo(startDate)
 		diffSec := endDate.Unix() - startDate.Unix()
 		if diffSec > maxDurationSeconds || diffSec < -maxDurationSeconds {
-			return nil, fmt.Errorf("%w: event duration exceeds representable range", ErrInvalidData)
+			return nil, 0, fmt.Errorf("%w: event duration exceeds representable range", ErrInvalidData)
 		}
 		it.eventDuration = time.Duration(diffSec) * time.Second
 	} else if it.allDay {
@@ -1230,25 +1242,34 @@ func newEventIteratorFromEvents(sourceCal *Component, events []*Component, loc *
 	} else if rruleProp := it.masterEvent.GetProperty("RRULE"); rruleProp != nil {
 		rr, err := NewRRuleIteratorFromMap(rruleProp.RecurParts(), startDate, WithLimits(cfg.limits))
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		it.recurIter = rr
 	} else {
 		rr, err := NewRRuleIterator("FREQ=DAILY;COUNT=1", startDate, WithLimits(cfg.limits))
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		it.recurIter = rr
 	}
 
 	it.Rewind()
+	used := it.usedScanSteps()
 	if it.err != nil {
-		return nil, it.err
+		return nil, used, it.err
 	}
 	if !it.Valid() {
-		return nil, ErrNoInstances
+		return nil, used, ErrNoInstances
 	}
-	return it, nil
+	return it, used, nil
+}
+
+func (it *EventIterator) usedScanSteps() int {
+	used := it.scanSteps
+	if rr, ok := it.recurIter.(*RRuleIterator); ok && rr.scanSteps > used {
+		used = rr.scanSteps
+	}
+	return used
 }
 
 // Rewind resets the EventIterator to the first occurrence.
@@ -1553,14 +1574,23 @@ func (cal *VCalendar) Expand(start, end time.Time, loc *time.Location, opts ...O
 	var recurringOrder []string
 	recurringEvents := make(map[string][]*Component)
 
-	// Copy top-level properties (except PRODID, which gets default Sabre PRODID).
+	// Copy top-level properties (except PRODID, which gets default Sabre PRODID),
+	// charging them against the operation-wide property and byte budgets.
 	for _, prop := range cal.Properties() {
 		if prop.Name == "PRODID" {
 			continue
 		}
 		out.Remove(prop.Name)
-		out.Add(prop.Clone())
+		cl := prop.Clone()
 		totalOutProps++
+		totalClonedBytes += estimatePropertyBytes(cl)
+		if totalOutProps > cfg.limits.MaxProperties {
+			return nil, fmt.Errorf("%w: expanded calendar exceeds MaxProperties (%d)", ErrLimitExceeded, cfg.limits.MaxProperties)
+		}
+		if totalClonedBytes > maxClonedBytes {
+			return nil, fmt.Errorf("%w: expanded calendar exceeds clone byte budget (%d)", ErrLimitExceeded, maxClonedBytes)
+		}
+		out.Add(cl)
 	}
 
 	for _, child := range cal.Components() {
@@ -1602,8 +1632,9 @@ func (cal *VCalendar) Expand(start, end time.Time, loc *time.Location, opts ...O
 			return nil, fmt.Errorf("%w: calendar expansion exceeded MaxRecurrenceScanSteps (%d)", ErrLimitExceeded, cfg.limits.MaxRecurrenceScanSteps)
 		}
 		iterLimits.MaxRecurrenceScanSteps = remainingScanSteps
-		it, err := newEventIteratorFromEvents(cal.Component, events, refLoc, WithLimits(iterLimits))
+		it, initUsed, err := newEventIteratorWithSteps(cal.Component, events, refLoc, WithLimits(iterLimits))
 		if err != nil {
+			remainingScanSteps -= initUsed
 			if err == ErrNoInstances {
 				continue
 			}
@@ -1613,8 +1644,12 @@ func (cal *VCalendar) Expand(start, end time.Time, loc *time.Location, opts ...O
 		if err := it.Err(); err != nil {
 			return nil, err
 		}
-		for it.Valid() && it.DTStart().Before(end) {
-			if it.DTEnd().After(start) {
+		_, isRDate := it.recurIter.(*RDateIterator)
+		for it.Valid() {
+			if !isRDate && !it.DTStart().Before(end) {
+				break
+			}
+			if it.DTStart().Before(end) && it.DTEnd().After(start) {
 				totalRecurringInstances++
 				if totalRecurringInstances > cfg.limits.MaxRecurrences {
 					return nil, ErrMaxInstancesExceeded
@@ -1631,14 +1666,38 @@ func (cal *VCalendar) Expand(start, end time.Time, loc *time.Location, opts ...O
 		if err := it.Err(); err != nil {
 			return nil, err
 		}
-		used := it.scanSteps
-		if rr, ok := it.recurIter.(*RRuleIterator); ok && rr.scanSteps > used {
-			used = rr.scanSteps
-		}
-		remainingScanSteps -= used
+		remainingScanSteps -= it.usedScanSteps()
 	}
 
 	return out, nil
+}
+
+func estimatePropertyBytes(ch *Property) int {
+	if ch == nil {
+		return 0
+	}
+	estBytes := len(ch.Name) + len(ch.Group) + len(ch.rawBinary) + 32
+	for _, part := range ch.parts {
+		estBytes += len(part)
+	}
+	for _, subs := range ch.subParts {
+		for _, sub := range subs {
+			estBytes += len(sub)
+		}
+	}
+	for k, vals := range ch.recurParts {
+		estBytes += len(k) + 8
+		for _, v := range vals {
+			estBytes += len(v)
+		}
+	}
+	for _, p := range ch.rawParameters() {
+		estBytes += len(p.Name) + 16
+		for _, v := range p.values {
+			estBytes += len(v)
+		}
+	}
+	return estBytes
 }
 
 func estimateComponentStats(c *Component) (comps, props, estBytes int) {
@@ -1651,16 +1710,7 @@ func estimateComponentStats(c *Component) (comps, props, estBytes int) {
 		switch ch := child.(type) {
 		case *Property:
 			props++
-			estBytes += len(ch.Name) + len(ch.Group) + len(ch.rawBinary) + 32
-			for _, part := range ch.parts {
-				estBytes += len(part)
-			}
-			for _, p := range ch.rawParameters() {
-				estBytes += len(p.Name) + 16
-				for _, v := range p.values {
-					estBytes += len(v)
-				}
-			}
+			estBytes += estimatePropertyBytes(ch)
 		case *Component:
 			sc, sp, sb := estimateComponentStats(ch)
 			comps += sc

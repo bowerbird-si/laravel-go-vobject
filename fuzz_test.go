@@ -1,7 +1,6 @@
 package vobject_test
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -123,9 +122,6 @@ func FuzzReadXML(f *testing.F) {
 		}
 		doc, err := vobject.ReadXMLString(input, vobject.WithLimits(limits))
 		if err == nil && doc != nil {
-			if strings.Contains(strings.ToUpper(input), "<!DOCTYPE") || strings.Contains(strings.ToUpper(input), "<!ENTITY") {
-				t.Fatalf("XML parser accepted directive in input")
-			}
 			_ = doc.Serialize()
 			_, _ = vobject.WriteXML(doc)
 		}

@@ -138,7 +138,13 @@ func deriveMethodProperty(comp *vobject.Component) (string, error) {
 	if len(methods) > 1 {
 		return "", fmt.Errorf("%w: calendar contains multiple METHOD properties", vobject.ErrInvalidArgument)
 	}
-	return normalizeMethod(methods[0].Value())
+	norm, err := normalizeMethod(methods[0].Value())
+	if err != nil {
+		return "", err
+	}
+	// Canonicalize the cloned calendar's METHOD value so header and body match.
+	methods[0].SetValue(norm)
+	return norm, nil
 }
 
 // CalendarDownload renders cal as a file download using the service's defaults.

@@ -57,16 +57,24 @@ func ConvertVCard(input *VCard, targetVersion DocumentType) (*VCard, error) {
 	output.Remove("UID")
 
 	state := &vcardConvertState{
-		usedItemGroups: make(map[int]struct{}),
-		nextItemGroup:  1,
-		maxProps:       input.limits.MaxProperties,
-		propCount:      len(output.Properties()),
+		usedItemGroups:       make(map[int]struct{}),
+		nextItemGroup:        1,
+		maxProps:             input.limits.MaxProperties,
+		propCount:            len(output.Properties()),
+		abLabels:             make(map[string]string),
+		emittedAnniversaries: make(map[string]struct{}),
 	}
 	if state.maxProps <= 0 {
 		state.maxProps = DefaultMaxProperties
 	}
 	for _, prop := range input.Properties() {
 		state.recordGroup(prop.Group)
+		if prop.Name == "X-ABLABEL" && prop.Group != "" {
+			key := strings.ToUpper(prop.Group)
+			if _, exists := state.abLabels[key]; !exists {
+				state.abLabels[key] = prop.Value()
+			}
+		}
 	}
 
 	for _, prop := range input.Properties() {
@@ -78,10 +86,12 @@ func ConvertVCard(input *VCard, targetVersion DocumentType) (*VCard, error) {
 }
 
 type vcardConvertState struct {
-	usedItemGroups map[int]struct{}
-	nextItemGroup  int
-	maxProps       int
-	propCount      int
+	usedItemGroups       map[int]struct{}
+	nextItemGroup        int
+	maxProps             int
+	propCount            int
+	abLabels             map[string]string
+	emittedAnniversaries map[string]struct{}
 }
 
 func (s *vcardConvertState) recordGroup(group string) {
@@ -216,20 +226,19 @@ func convertVCardProperty(input, output *VCard, prop *Property, targetVersion Do
 			newProp = output.CreateProperty("MEMBER", prop.Value(), nil, "")
 		case "X-ANNIVERSARY":
 			newProp.Name = "ANNIVERSARY"
-			for _, existing := range output.SelectProperties("ANNIVERSARY") {
-				if existing.Value() == newProp.Value() {
-					return nil
-				}
+			val := newProp.Value()
+			if _, seen := state.emittedAnniversaries[val]; seen {
+				return nil
 			}
+			state.emittedAnniversaries[val] = struct{}{}
 		case "X-ABDATE":
 			if prop.Group != "" {
-				label := input.GetProperty(prop.Group + ".X-ABLABEL")
-				if label != nil && label.Value() == "_$!<Anniversary>!$_" {
-					for _, existing := range output.SelectProperties("ANNIVERSARY") {
-						if existing.Value() == newProp.Value() {
-							return nil
-						}
+				if state.abLabels[strings.ToUpper(prop.Group)] == "_$!<Anniversary>!$_" {
+					val := newProp.Value()
+					if _, seen := state.emittedAnniversaries[val]; seen {
+						return nil
 					}
+					state.emittedAnniversaries[val] = struct{}{}
 					newProp.Name = "ANNIVERSARY"
 				}
 			}
