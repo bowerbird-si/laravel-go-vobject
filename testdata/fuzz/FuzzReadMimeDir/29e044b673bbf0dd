@@ -1,0 +1,2 @@
+go test fuzz v1
+string("BEGIN:VCARD\r\nVERSIyN:4.0\r\nFN:Jane eholder\r\nN:Van Placeholder;Jane;;\x80\xff\nEND:VCARD\r\n")

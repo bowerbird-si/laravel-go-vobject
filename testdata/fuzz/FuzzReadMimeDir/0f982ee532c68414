@@ -1,0 +1,2 @@
+go test fuzz v1
+string("\ufeffBEGIN:VCALENDAR\r\nSUMMARY;ALTREP=\"a^n^'^^\":b\\,#\\;d\r\nEND:VCALENDAR\r\n")

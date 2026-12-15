@@ -1,0 +1,2 @@
+go test fuzz v1
+string("BEGIN:VCALENDAR\n00:000\nBEGIN:0\n00:0\n0:0000\n000000\nEND:")

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("[\"vcard\",[[\"version\",{},\"text\",\"4.0\"],[2fn\",{},\"text\",\"Jane\"],[\"n\",{},\"text\",[\"Doe\",\"Jane\",\"\",\"\",\"\"]]]]")

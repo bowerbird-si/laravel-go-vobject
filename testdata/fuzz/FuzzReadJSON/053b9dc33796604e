@@ -1,0 +1,2 @@
+go test fuzz v1
+string("[\"\xe5\xe5\xe5\xfb\xe5\xfb0")
