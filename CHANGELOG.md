@@ -6,6 +6,15 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-15
+
 ### Added
 
-- The package scaffold.
+- Framework-free core package (`vobject`) porting `sabre/vobject` 5.0.0:
+  - RFC 5545 iCalendar (`.ics`) and RFC 6350 / 2426 vCard (`.vcf`) MIME Dir parser and serializer with 75-octet UTF-8 folding, property groups, RFC 6868 parameters, charsets, and vCard 2.1 quoted-printable support.
+  - jCal / jCard (RFC 7265 / 7095) JSON and xCal / xCard (RFC 6321 / 6351) XML readers and writers with strict XXE/DTD rejection and safe cross-format token validation.
+  - Document validation and automatic repair (`Validate`, `ValidateRepair`, CalDAV and CardDAV profiles) plus vCard 2.1/3.0/4.0 conversion to 3.0 and 4.0.
+  - `DateTimeParser`, `TimeZoneUtil` (IANA, CLDR Windows, Lotus, Exchange, `X-LIC-LOCATION`, and `X-MICROSOFT-CDO-TZID`), `RRuleIterator`, `RDateIterator`, `EventIterator`, `VCalendar.Expand`, `FreeBusyData`, `FreeBusyGenerator`, `BirthdayCalendarGenerator`, `ICalendarSplitter`, `VCardSplitter`, and `ITipBroker`.
+  - Configurable `Limits` for untrusted inputs (byte, line, property, nesting, token, binary, recurrence, and operation-wide clone budgets) plus 5 Go fuzz targets with seed corpora.
+- Laravel for Go `v0.3.0` adapter (`laravelvobject`) with per-application `Service`, strict single-document upload validation rules (`ICalendarRule`, `VCardRule`, `VObjectRule`), and safe HTTP response/download helpers (`CalendarResponse`, `CalendarDownload`, `VCardResponse`, `VCardDownload`, `JSONResponse`, `XMLResponse`).
+- Shared PHP conformance test suite verified against 100 `sabre/vobject` 5.0.0 fixtures (29/33 abilities covered, 4 PHP/CLI-only divergences) and complete user documentation under `docs/`.
