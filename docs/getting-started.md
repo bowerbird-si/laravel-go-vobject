@@ -5,7 +5,7 @@ Install `laravel-go-vobject`, parse and expand a recurring iCalendar feed with t
 ## Prerequisites
 
 - Go 1.27 or newer
-- For the `laravelvobject` adapter: Laravel for Go (`go.laravel.com` v0.3.0)
+- For the `laravelvobject` adapter: Laravel for Go (`go.laravel.com` v0.4.0)
 
 ## Install
 

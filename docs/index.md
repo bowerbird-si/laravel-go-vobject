@@ -2,7 +2,7 @@
 
 Go port of [`sabre/vobject`](https://github.com/sabre-io/vobject) 5.0.0 for parsing, validating, repairing, converting, expanding, and serializing iCalendar and vCard documents.
 
-The root `vobject` package uses only the Go standard library and enforces configurable resource limits for untrusted calendar and contact input. The `laravelvobject` subpackage integrates with Laravel for Go (`go.laravel.com` v0.3.0) for upload validation rules, testable clock defaults, and safe HTTP responses.
+The root `vobject` package uses only the Go standard library and enforces configurable resource limits for untrusted calendar and contact input. The `laravelvobject` subpackage integrates with Laravel for Go (`go.laravel.com` v0.4.0) for upload validation rules, testable clock defaults, and safe HTTP responses.
 
 ## Reading order
 
