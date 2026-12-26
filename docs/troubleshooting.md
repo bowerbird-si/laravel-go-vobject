@@ -40,6 +40,11 @@ Diagnose common parsing, validation, timezone, recurrence, and Laravel adapter e
 - **Cause:** The XML payload contains a `<!DOCTYPE` or `<!ENTITY` declaration.
 - **Fix:** Strip DTD declarations before parsing. `ReadXML` intentionally refuses DTDs to block XXE and entity-expansion attacks.
 
+### `ReadXML` rejects a document with `namespace prefix that is not declared`
+
+- **Cause:** An element or an attribute uses a prefix that no `xmlns` declaration binds on its own element or on one around it. `ReadXML` also refuses a prefix declared with an empty namespace name, a declaration that XML forbids (such as `xml` bound to another namespace), and a closing tag that differs from its opening tag. PHP's parser refuses these documents too. `ReadXML` refuses more than 256 namespace declarations in scope at once as well (`MaxXMLNamespaceDeclarations`, a fixed bound that is not a field of `Limits`); PHP's parser reads those documents.
+- **Fix:** Declare every prefix the document uses, and declare namespaces on the outer elements instead of again on each element inside. A namespace name may be written with character references: `icalendar&#45;2.0` is the namespace of xCal.
+
 ### `GetTimeZone` falls back to UTC unexpectedly
 
 - **Cause:** The `TZID` was not found in IANA, CLDR Windows, Lotus, Exchange, or a matching `VTIMEZONE` component in the supplied calendar, and `failIfUncertain` was `false`.

@@ -32,6 +32,11 @@ Every parser (`Read`, `ReadJSON`, `ReadXML`, `Splitter`), converter (`ConvertVCa
 
 `ReadXML` uses Go's `encoding/xml` in strict mode with no custom entity map (disabling external entity loading and custom entity expansion) and explicitly rejects any `<!DOCTYPE` or `<!ENTITY` directive with `ErrParse`.
 
+- A namespace name is resolved once, at its declaration, after its character references are decoded; an element or an attribute refers to that declaration and never reads the name again.
+- At most `MaxXMLNamespaceDeclarations` (256) namespace declarations are in scope at one time. A document with more is refused with `ErrLimitExceeded`. The bound is fixed: it is not a field of `Limits`.
+- An element or an attribute whose namespace prefix is not declared, a prefix declared with an empty namespace name, and a declaration that XML forbids (`xml` bound to another namespace, `xmlns` bound, or a prefix or the default namespace bound to the namespace of `xml` or `xmlns`) are refused with `ErrParse`, as PHP's parser refuses them.
+- A closing tag repeats the name of its opening tag as it is written; a document whose closing tag differs is refused with `ErrParse`.
+
 ### Timezone identifier validation
 
 `GetTimeZone` validates candidate IANA names before calling `time.LoadLocation`, rejecting `"Local"`, leading `/`, `..`, and non-IANA bytes so untrusted `TZID` parameters cannot probe host paths or leak host-local timezone state.

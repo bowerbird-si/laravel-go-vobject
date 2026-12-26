@@ -23,6 +23,7 @@
 ### 2. XML External Entity (XXE), entity expansion, and ambiguous XML framing
 - **Threat:** Crafted xCal/xCard XML containing `<!DOCTYPE ...>`, `<!ENTITY ...>`, multiple roots, unexpected wrapper children, or raw untrusted markup smuggled via a vCard `XML` property.
 - **Mitigation:** `ReadXML` uses Go's `encoding/xml` with `Strict = true`, installs no custom entity map, rejects any `xml.Directive` token, rejects multiple top-level roots and non-whitespace outside the root, validates `<vcalendar>`/`<vcard>` wrappers explicitly, and caps total tokens (`MaxXMLTokens` = 250,000) and depth (`MaxXMLDepth` = 32). `WriteXML` parses and re-serializes vCard `XML` properties through `parseSafeXMLTree` and requires a valid foreign namespace before emitting them.
+- **Namespace declarations:** the decoder only splits the document; the port keeps the declarations itself. A namespace name is resolved once, at its declaration, and elements and attributes hold the identity of their namespace, never a copy or a comparison of the bytes of its name. At most 256 declarations are in scope at one time (`MaxXMLNamespaceDeclarations`, a fixed bound), a prefix that is not declared is refused, and a closing tag must repeat the name of its opening tag.
 
 ### 3. Cross-format document injection
 - **Threat:** Crafted JSON or XML property names, group names, parameter names, RRULE keys, or non-text values containing `:`, `;`, `<`, `>`, or CR/LF injecting forged MIME Dir lines or XML elements on re-serialization.

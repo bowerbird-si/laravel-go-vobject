@@ -6,6 +6,54 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+Requires `go.laravel.com` v0.5.0 (was v0.4.0).
+
+### Changed
+
+- **Breaking:** requires `go.laravel.com` v0.5.0 (was v0.4.0).
+- Upgrades the package kit to kit-v0.3.31.
+- xCal and xCard: at most 256 namespace declarations (`MaxXMLNamespaceDeclarations`) may be in scope at one time. A document with more is refused with `ErrLimitExceeded`; before, any number was read. See [Security](docs/security.md).
+- xCal and xCard: a closing tag must repeat the name of its opening tag as it is written. `</b:x>` does not close `<a:x>`; before, it did.
+- xCal and xCard: namespace names are resolved once per declaration.
+
+### Added
+
+- A Discord community badge, a "Questions and help" contact in the issue chooser and `SUPPORT.md`.
+
+### Fixed
+
+- xCal and xCard: an element or an attribute whose namespace prefix is not declared, a prefix declared with an empty namespace name, and a declaration that XML forbids (such as `xml` bound to another namespace) are refused with `ErrParse`. PHP's parser refuses them; the port read the document and turned those elements into `XML` properties, or bound the prefix anyway.
+- xCard: a `<group>` whose `name` attribute has a prefix is skipped, as PHP's parser skips it. Before, the prefix was ignored and the group was read under that name.
+
+### Migration from 0.2
+
+Before, your application's `go.mod` listed:
+
+```go
+require (
+    github.com/bowerbird-si/laravel-go-vobject v0.2.0
+    go.laravel.com v0.4.0
+)
+```
+
+Update both dependencies:
+
+```sh
+go get go.laravel.com@v0.5.0 github.com/bowerbird-si/laravel-go-vobject@v0.3.0
+go mod tidy
+```
+
+After, your `go.mod` should list:
+
+```go
+require (
+    github.com/bowerbird-si/laravel-go-vobject v0.3.0
+    go.laravel.com v0.5.0
+)
+```
+
+No package API changes are needed.
+
 ## [0.2.0] - 2026-12-17
 
 Requires `go.laravel.com` v0.4.0 (was v0.3.0).
