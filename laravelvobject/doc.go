@@ -1,5 +1,5 @@
 // Package laravelvobject integrates github.com/bowerbird-si/laravel-go-vobject
-// with Laravel for Go (go.laravel.com v0.3.0).
+// with Laravel for Go (go.laravel.com v0.5.0).
 //
 // It provides:
 //   - [Package] and [Service] for registering VObject parsing, expansion, and
