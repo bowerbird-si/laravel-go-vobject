@@ -94,7 +94,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-vobject/blob/main/doc
 <!-- kit:compatibility -->
 | Module | Framework | Lowest supported | Latest tested | Go |
 | --- | --- | --- | --- | --- |
-| `github.com/bowerbird-si/laravel-go-vobject` | `go.laravel.com` v0.5.0 | v0.5.0 | v0.5.0 | 1.27 |
+| `github.com/bowerbird-si/laravel-go-vobject` | `go.laravel.com` v0.7.0 | v0.7.0 | v0.7.0 | 1.27 |
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
