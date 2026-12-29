@@ -12,6 +12,12 @@ import (
 )
 
 const (
+	// MaxXMLNamespaceDeclarations is the most namespace declarations that may be in scope at one time
+	// while xCal or xCard is read: those of an element and of every element that contains it. A
+	// lookup of a namespace walks the declarations in scope, so this bounds the walk. It is a fixed
+	// bound and not a field of Limits.
+	MaxXMLNamespaceDeclarations = 256
+
 	// XCalNamespace is the RFC 6321 xCal XML namespace.
 	//
 	// PHP equivalent: Sabre\VObject\Parser\XML::XCAL_NAMESPACE.
@@ -30,10 +36,154 @@ type xmlContentItem struct {
 
 type xmlNode struct {
 	name     xml.Name
-	attrs    []xml.Attr
+	ns       int // the number of the namespace of the element
+	attrs    []xmlAttr
 	children []*xmlNode
 	items    []xmlContentItem
 	text     strings.Builder
+}
+
+// xmlAttr is an attribute as the reader keeps it: its name with the namespace URI in place of the
+// prefix, its value, and the number of its namespace (noNamespace when it has none). A namespace
+// declaration keeps the prefix `xmlns` in place of the namespace.
+type xmlAttr struct {
+	name  xml.Name
+	value string
+	ns    int
+}
+
+const (
+	// xmlNamespace is the namespace of the `xml` prefix, which every document may use without declaring it.
+	xmlNamespace = "http://www.w3.org/XML/1998/namespace"
+	// xmlnsNamespace is the namespace of the `xmlns` prefix, which no declaration may use.
+	xmlnsNamespace = "http://www.w3.org/2000/xmlns/"
+
+	// noNamespace is the number of "no namespace", of an element without a prefix outside a default
+	// namespace and of an attribute without a prefix.
+	noNamespace = 0
+	// xmlNamespaceID is the number of the namespace of the `xml` prefix.
+	xmlNamespaceID = 1
+
+	xmlUndeclaredPrefix = "invalid XML: an element or an attribute uses a namespace prefix that is not declared"
+	xmlReservedPrefix   = "invalid XML: a namespace declaration binds a prefix or a namespace name that XML reserves"
+	xmlEmptyNamespace   = "invalid XML: a namespace prefix is declared with an empty namespace name"
+	xmlClosedBy         = "invalid XML: element <%s> closed by </%s>"
+	xmlUnexpectedEnd    = "invalid XML: unexpected end element </%s>"
+	xmlUnclosed         = "invalid XML: unexpected end of input inside an element"
+)
+
+// xmlBinding is a prefix and the number of the namespace a declaration bound it to.
+type xmlBinding struct {
+	prefix    string
+	namespace int
+}
+
+// xmlNamespaces holds the namespace declarations in scope while a document is read, and gives each
+// namespace name of the document a number. A name is resolved once, where a declaration says it:
+// an element or an attribute in that namespace holds the number and never reads the name again.
+type xmlNamespaces struct {
+	// bindings are in scope, the latest last. The first is the `xml` prefix.
+	bindings []xmlBinding
+	// open gives the declarations of each open element, to take them out of the scope when it closes.
+	open []int
+	// where the bindings of the element being read start.
+	mark  int
+	index map[string]int
+	names []string
+}
+
+func newXMLNamespaces() *xmlNamespaces {
+	return &xmlNamespaces{
+		bindings: []xmlBinding{{prefix: "xml", namespace: xmlNamespaceID}},
+		index:    map[string]int{"": noNamespace, xmlNamespace: xmlNamespaceID},
+		names:    []string{"", xmlNamespace},
+	}
+}
+
+// writtenName gives an element's name as the document writes it, prefix included.
+func writtenName(name xml.Name) string {
+	if name.Space == "" {
+		return name.Local
+	}
+	return name.Space + ":" + name.Local
+}
+
+// name is the namespace name that has the number.
+func (ns *xmlNamespaces) name(id int) string {
+	return ns.names[id]
+}
+
+// lookup gives the number of the namespace a prefix is bound to: that of its latest declaration in scope.
+func (ns *xmlNamespaces) lookup(prefix string) (int, bool) {
+	for i := len(ns.bindings) - 1; i >= 0; i-- {
+		if ns.bindings[i].prefix == prefix {
+			return ns.bindings[i].namespace, true
+		}
+	}
+	return noNamespace, false
+}
+
+// namespaceOf gives the number of the namespace a name is in: a name with a prefix needs the prefix
+// declared; a name without one is in the default namespace when one is declared.
+func (ns *xmlNamespaces) namespaceOf(prefix string) (int, error) {
+	if id, ok := ns.lookup(prefix); ok {
+		return id, nil
+	}
+	if prefix == "" {
+		return noNamespace, nil
+	}
+	return noNamespace, fmt.Errorf("%w: %s", ErrParse, xmlUndeclaredPrefix)
+}
+
+// startElement is called before an element's tag is read: the declarations it makes come after
+// those in scope.
+func (ns *xmlNamespaces) startElement() {
+	ns.mark = len(ns.bindings)
+}
+
+// elementOpened leaves the declarations of the element that was read in scope.
+func (ns *xmlNamespaces) elementOpened() {
+	ns.open = append(ns.open, len(ns.bindings)-ns.mark)
+}
+
+// elementClosed takes the declarations of an open element out of scope.
+func (ns *xmlNamespaces) elementClosed() {
+	declared := ns.open[len(ns.open)-1]
+	ns.open = ns.open[:len(ns.open)-1]
+	ns.bindings = ns.bindings[:len(ns.bindings)-declared]
+}
+
+// declare binds a prefix to the namespace name a declaration gives. The value is the one
+// encoding/xml decoded. XML reserves some prefixes and namespace names, and a prefix may not be
+// declared with an empty namespace name: PHP's parser refuses those too.
+func (ns *xmlNamespaces) declare(prefix, namespace string) error {
+	reserved := prefix == "xmlns" || namespace == xmlnsNamespace ||
+		(prefix == "xml" && namespace != xmlNamespace) ||
+		(prefix != "xml" && namespace == xmlNamespace)
+	if reserved {
+		return fmt.Errorf("%w: %s", ErrParse, xmlReservedPrefix)
+	}
+	if prefix != "" && namespace == "" {
+		return fmt.Errorf("%w: %s", ErrParse, xmlEmptyNamespace)
+	}
+	if prefix == "xml" {
+		// Bound from the start.
+		return nil
+	}
+	// Besides the `xml` prefix, the bindings are the declarations in scope: those of the open
+	// elements and those this element made so far.
+	if len(ns.bindings)-1 >= MaxXMLNamespaceDeclarations {
+		return fmt.Errorf("%w: XML namespace declarations in scope exceed MaxXMLNamespaceDeclarations (%d)",
+			ErrLimitExceeded, MaxXMLNamespaceDeclarations)
+	}
+	id, ok := ns.index[namespace]
+	if !ok {
+		id = len(ns.names)
+		ns.names = append(ns.names, namespace)
+		ns.index[namespace] = id
+	}
+	ns.bindings = append(ns.bindings, xmlBinding{prefix: prefix, namespace: id})
+	return nil
 }
 
 // ReadXML parses an xCal (RFC 6321) or xCard (RFC 6351) XML document from r.
@@ -119,15 +269,23 @@ func ReadXMLString(s string, opts ...Option) (*Component, error) {
 	return ReadXML(strings.NewReader(s), opts...)
 }
 
+// parseSafeXMLTree reads the elements of a document into a tree.
+//
+// The decoder only splits the document into tokens: the port keeps the namespace declarations
+// itself. encoding/xml leaves a prefix that is not declared in place of the namespace and accepts
+// declarations XML forbids, where PHP's parser refuses the document.
 func parseSafeXMLTree(raw []byte, limits Limits) (*xmlNode, error) {
 	dec := xml.NewDecoder(bytes.NewReader(raw))
 	dec.Strict = true
 	// Entity map left nil so Go's xml.Decoder never expands custom or external entities.
 	var stack []*xmlNode
+	// The names as they are written of the open elements, for the closing tags.
+	var openNames []xml.Name
 	var root *xmlNode
+	namespaces := newXMLNamespaces()
 	tokens := 0
 	for {
-		tok, err := dec.Token()
+		tok, err := dec.RawToken()
 		if err != nil {
 			if err == io.EOF {
 				break
@@ -149,9 +307,9 @@ func parseSafeXMLTree(raw []byte, limits Limits) (*xmlNode, error) {
 			if len(stack) >= limits.MaxXMLDepth {
 				return nil, fmt.Errorf("%w: XML nesting depth exceeds MaxXMLDepth (%d)", ErrLimitExceeded, limits.MaxXMLDepth)
 			}
-			node := &xmlNode{
-				name:  t.Name,
-				attrs: append([]xml.Attr(nil), t.Attr...),
+			node, err := startXMLNode(namespaces, t)
+			if err != nil {
+				return nil, err
 			}
 			if len(stack) == 0 {
 				root = node
@@ -161,10 +319,20 @@ func parseSafeXMLTree(raw []byte, limits Limits) (*xmlNode, error) {
 				parent.items = append(parent.items, xmlContentItem{child: node})
 			}
 			stack = append(stack, node)
+			openNames = append(openNames, t.Name)
+			namespaces.elementOpened()
 		case xml.EndElement:
-			if len(stack) > 0 {
-				stack = stack[:len(stack)-1]
+			// A closing tag repeats the name of its opening tag as it is written.
+			if len(stack) == 0 {
+				return nil, fmt.Errorf("%w: "+xmlUnexpectedEnd, ErrParse, writtenName(t.Name))
 			}
+			top := len(stack) - 1
+			if openNames[top].Space != t.Name.Space || openNames[top].Local != t.Name.Local {
+				return nil, fmt.Errorf("%w: "+xmlClosedBy, ErrParse, writtenName(openNames[top]), writtenName(t.Name))
+			}
+			stack = stack[:top]
+			openNames = openNames[:top]
+			namespaces.elementClosed()
 		case xml.CharData:
 			if len(stack) == 0 {
 				if len(bytes.TrimSpace(t)) > 0 {
@@ -177,7 +345,57 @@ func parseSafeXMLTree(raw []byte, limits Limits) (*xmlNode, error) {
 			parent.items = append(parent.items, xmlContentItem{text: string(t)})
 		}
 	}
+	if len(stack) > 0 {
+		return nil, fmt.Errorf("%w: %s", ErrParse, xmlUnclosed)
+	}
 	return root, nil
+}
+
+// startXMLNode reads a start tag: the namespaces its declarations bind, the namespace of the
+// element and of its attributes. The declarations of the element are in scope over its whole
+// start tag, so its name and its attributes may use a prefix that the tag declares.
+func startXMLNode(namespaces *xmlNamespaces, t xml.StartElement) (*xmlNode, error) {
+	namespaces.startElement()
+	for _, a := range t.Attr {
+		switch {
+		case a.Name.Space == "xmlns":
+			if err := namespaces.declare(a.Name.Local, a.Value); err != nil {
+				return nil, err
+			}
+		case a.Name.Space == "" && a.Name.Local == "xmlns":
+			if err := namespaces.declare("", a.Value); err != nil {
+				return nil, err
+			}
+		}
+	}
+	elementNS, err := namespaces.namespaceOf(t.Name.Space)
+	if err != nil {
+		return nil, err
+	}
+	node := &xmlNode{
+		name: xml.Name{Space: namespaces.name(elementNS), Local: t.Name.Local},
+		ns:   elementNS,
+	}
+	node.attrs = make([]xmlAttr, 0, len(t.Attr))
+	for _, a := range t.Attr {
+		attr := xmlAttr{name: a.Name, value: a.Value}
+		if a.Name.Space == "xmlns" || (a.Name.Space == "" && a.Name.Local == "xmlns") {
+			node.attrs = append(node.attrs, attr)
+			continue
+		}
+		// An attribute with a prefix is in that namespace; one without is in none, whatever the
+		// default namespace is.
+		if a.Name.Space != "" {
+			attrNS, err := namespaces.namespaceOf(a.Name.Space)
+			if err != nil {
+				return nil, err
+			}
+			attr.name.Space = namespaces.name(attrNS)
+			attr.ns = attrNS
+		}
+		node.attrs = append(node.attrs, attr)
+	}
+	return node, nil
 }
 
 type xmlDocParser struct {
@@ -243,7 +461,7 @@ func (p *xmlDocParser) parseProperties(parent *Component, elements []*xmlNode, g
 			if err := p.chargeBytes(len(groupName) + 4); err != nil {
 				return err
 			}
-			raw, err := renderForeignXMLElementBounded(el, "", &p.decodedBytes, p.maxDecodedBytes)
+			raw, err := renderForeignXMLElementBounded(el, &p.decodedBytes, p.maxDecodedBytes)
 			if err != nil {
 				return err
 			}
@@ -255,10 +473,12 @@ func (p *xmlDocParser) parseProperties(parent *Component, elements []*xmlNode, g
 
 		// <group name="..."> in xCard.
 		if local == "group" {
+			// The `name` of the group is an attribute without a prefix, as PHP's parser keeps
+			// attributes with a prefix under another name.
 			var gName string
 			for _, a := range el.attrs {
-				if a.Name.Local == "name" {
-					gName = a.Value
+				if a.name.Local == "name" && a.ns == noNamespace {
+					gName = a.value
 					break
 				}
 			}
@@ -473,7 +693,12 @@ func xmlPeriodToPair(el *xmlNode) []any {
 	return []any{start, end}
 }
 
-func renderForeignXMLElementBounded(el *xmlNode, parentNS string, used *int, maxBytes int) (string, error) {
+// renderForeignXMLElementBounded writes a foreign element as the value of an `XML` property: every
+// attribute with a prefix gets one of its own, declared once for the namespace.
+//
+// Namespaces are compared by their number and never by the bytes of their names, which a document
+// may make long.
+func renderForeignXMLElementBounded(el *xmlNode, used *int, maxBytes int) (string, error) {
 	var b strings.Builder
 	write := func(s string) error {
 		if maxBytes > 0 && *used+len(s) > maxBytes {
@@ -483,15 +708,15 @@ func renderForeignXMLElementBounded(el *xmlNode, parentNS string, used *int, max
 		b.WriteString(s)
 		return nil
 	}
-	var walk func(n *xmlNode, pNS string, nsCounter *int) error
-	walk = func(n *xmlNode, pNS string, nsCounter *int) error {
+	var walk func(n *xmlNode, parentNS int, nsCounter *int) error
+	walk = func(n *xmlNode, parentNS int, nsCounter *int) error {
 		if err := write("<"); err != nil {
 			return err
 		}
 		if err := write(n.name.Local); err != nil {
 			return err
 		}
-		if n.name.Space != pNS {
+		if n.ns != parentNS {
 			if err := write(` xmlns="`); err != nil {
 				return err
 			}
@@ -502,32 +727,27 @@ func renderForeignXMLElementBounded(el *xmlNode, parentNS string, used *int, max
 				return err
 			}
 		}
-		nsPrefixes := make(map[string]string)
+		nsPrefixes := make(map[int]string)
 		for _, a := range n.attrs {
-			if a.Name.Local == "xmlns" && a.Name.Space == "" {
+			if (a.name.Local == "xmlns" && a.name.Space == "") || a.name.Space == "xmlns" {
 				continue
 			}
-			if a.Name.Space == "xmlns" {
-				continue
-			}
-			attrName := a.Name.Local
-			if a.Name.Space != "" {
-				if a.Name.Space == "http://www.w3.org/XML/1998/namespace" {
-					attrName = "xml:" + a.Name.Local
-				} else {
-					prefix, ok := nsPrefixes[a.Name.Space]
-					if !ok {
-						*nsCounter++
-						prefix = "ns" + strconv.Itoa(*nsCounter)
-						nsPrefixes[a.Name.Space] = prefix
-						if err := write(` xmlns:` + prefix + `="` + escapeXMLAttr(a.Name.Space) + `"`); err != nil {
-							return err
-						}
+			attrName := a.name.Local
+			if a.ns == xmlNamespaceID {
+				attrName = "xml:" + a.name.Local
+			} else if a.ns != noNamespace {
+				prefix, ok := nsPrefixes[a.ns]
+				if !ok {
+					*nsCounter++
+					prefix = "ns" + strconv.Itoa(*nsCounter)
+					nsPrefixes[a.ns] = prefix
+					if err := write(` xmlns:` + prefix + `="` + escapeXMLAttr(a.name.Space) + `"`); err != nil {
+						return err
 					}
-					attrName = prefix + ":" + a.Name.Local
 				}
+				attrName = prefix + ":" + a.name.Local
 			}
-			if err := write(" " + attrName + `="` + escapeXMLAttr(a.Value) + `"`); err != nil {
+			if err := write(" " + attrName + `="` + escapeXMLAttr(a.value) + `"`); err != nil {
 				return err
 			}
 		}
@@ -536,7 +756,7 @@ func renderForeignXMLElementBounded(el *xmlNode, parentNS string, used *int, max
 		}
 		for _, it := range n.items {
 			if it.child != nil {
-				if err := walk(it.child, n.name.Space, nsCounter); err != nil {
+				if err := walk(it.child, n.ns, nsCounter); err != nil {
 					return err
 				}
 			} else if it.text != "" {
@@ -548,7 +768,7 @@ func renderForeignXMLElementBounded(el *xmlNode, parentNS string, used *int, max
 		return write("</" + n.name.Local + ">")
 	}
 	nsCounter := 0
-	if err := walk(el, parentNS, &nsCounter); err != nil {
+	if err := walk(el, noNamespace, &nsCounter); err != nil {
 		return "", err
 	}
 	return b.String(), nil
@@ -748,7 +968,7 @@ func (w *xmlWriter) writeXCard(c *Component) error {
 					return fmt.Errorf("%w: XML property must use a foreign namespace", ErrInvalidData)
 				}
 				perPropUsed := 0
-				safeFrag, err := renderForeignXMLElementBounded(el, "", &perPropUsed, w.limits.MaxUnfoldedPropertyBytes)
+				safeFrag, err := renderForeignXMLElementBounded(el, &perPropUsed, w.limits.MaxUnfoldedPropertyBytes)
 				if err != nil {
 					return err
 				}
