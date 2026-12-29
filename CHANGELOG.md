@@ -6,6 +6,10 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+### Changed
+
+- xCal and xCard XML parsing now refuses elements with duplicate attributes (repeated attribute names, repeated `xmlns`/`xmlns:*` declarations, and two prefixes bound to the same namespace with the same local attribute name) with `ErrParse`, matching `sabre/vobject` 5.0.0; documents that were previously read are now refused.
+
 ## [0.4.0] - 2026-12-28
 
 Requires `go.laravel.com` v0.7.0 (was v0.5.0).

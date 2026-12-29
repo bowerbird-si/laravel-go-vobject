@@ -17,9 +17,10 @@ const (
 
 	xmlNs = "http://www.w3.org/XML/1998/namespace"
 
-	undeclaredPrefix = "an element or an attribute uses a namespace prefix that is not declared"
-	reservedPrefix   = "a namespace declaration binds a prefix or a namespace name that XML reserves"
-	emptyNamespace   = "a namespace prefix is declared with an empty namespace name"
+	undeclaredPrefix   = "an element or an attribute uses a namespace prefix that is not declared"
+	reservedPrefix     = "a namespace declaration binds a prefix or a namespace name that XML reserves"
+	emptyNamespace     = "a namespace prefix is declared with an empty namespace name"
+	duplicateAttribute = "an element has the same attribute more than once"
 )
 
 // readXCal reads a document and gives it as MimeDir.
@@ -154,7 +155,6 @@ func TestADeclarationThatXMLForbidsIsRefused(t *testing.T) {
 		`xmlns:xmlns="urn:x"`,
 		fmt.Sprintf(`xmlns:a="%s"`, xmlNs),
 		`xmlns:a="http://www.w3.org/2000/xmlns/"`,
-		fmt.Sprintf(`xmlns="%s"`, xmlNs),
 		// The names may be written with references: that does not change what they are.
 		`xmlns:a="http://www.w3.org/XML/1998/&#110;amespace"`,
 		`xmlns:xml="http://www.w3.org/XML/1998/&#110;amespace2"`,
@@ -163,6 +163,9 @@ func TestADeclarationThatXMLForbidsIsRefused(t *testing.T) {
 		if err := refusedXML(t, xml); !strings.Contains(err.Error(), reservedPrefix) {
 			t.Errorf("%s: got %v", declaration, err)
 		}
+	}
+	if err := refusedXML(t, fmt.Sprintf(`<icalendar xmlns="%s"><vcalendar xmlns="%s"/></icalendar>`, xcalNs, xmlNs)); !strings.Contains(err.Error(), reservedPrefix) {
+		t.Errorf("default xmlns=%s: got %v", xmlNs, err)
 	}
 	// Declared with an empty namespace name: PHP's parser refuses that too.
 	err := refusedXML(t, fmt.Sprintf(
@@ -245,6 +248,69 @@ func TestAGroupWhoseNameAttributeHasAPrefixIsSkipped(t *testing.T) {
 		`<vcards xmlns="%s"><vcard><group name="a"><fn><text>Jane</text></fn></group></vcard></vcards>`, xcardNs)),
 		card+"A.FN:Jane\r\nEND:VCARD\r\n"; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestDuplicateAttributesOnAnElementAreRefused(t *testing.T) {
+	for _, attrs := range []string{
+		`a="1" a="2"`,
+		`xmlns:p="urn:u" xmlns:p="urn:u"`,
+		`xmlns="urn:u1" xmlns="urn:u2"`,
+		fmt.Sprintf(`xmlns:xml="%s" xmlns:xml="%s"`, xmlNs, xmlNs),
+		`xmlns:p="urn:u" xmlns:q="urn:u" p:a="1" q:a="2"`,
+		`xmlns:p="urn:u" p:a="1" p:a="2"`,
+		`xml:lang="en" xml:lang="nl"`,
+	} {
+		xcal := fmt.Sprintf(
+			`<icalendar xmlns="%s"><vcalendar><properties><summary %s><text>x</text></summary></properties></vcalendar></icalendar>`,
+			xcalNs, attrs,
+		)
+		if err := refusedXML(t, xcal); !strings.Contains(err.Error(), duplicateAttribute) {
+			t.Errorf("xCal %s: got %v", attrs, err)
+		}
+		xcard := fmt.Sprintf(
+			`<vcards xmlns="%s"><vcard><fn %s><text>x</text></fn></vcard></vcards>`,
+			xcardNs, attrs,
+		)
+		if err := refusedXML(t, xcard); !strings.Contains(err.Error(), duplicateAttribute) {
+			t.Errorf("xCard %s: got %v", attrs, err)
+		}
+	}
+	// Distinct namespaces or unprefixed + prefixed with the same local name are valid XML.
+	if got, want := readXMimeDir(t, fmt.Sprintf(
+		`<icalendar xmlns="%s"><vcalendar><properties><summary xmlns:p="urn:u1" xmlns:q="urn:u2" a="1" p:a="2" q:a="3"><text>x</text></summary></properties></vcalendar></icalendar>`,
+		xcalNs)),
+		"BEGIN:VCALENDAR\r\nSUMMARY:x\r\nEND:VCALENDAR\r\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestForeignXMLPropertiesMatchSharedCases(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "prefixed attributes",
+			input: fmt.Sprintf(`<icalendar xmlns="%s"><vcalendar><properties><a:note xmlns:a="urn:x" xml:lang="en" a:k="v">hi</a:note></properties></vcalendar></icalendar>`, xcalNs),
+			want:  "BEGIN:VCALENDAR\r\nXML:<note xmlns=\"urn:x\" xml:lang=\"en\" xmlns:ns1=\"urn:x\" ns1:k=\"v\">hi</note>\r\nEND:VCALENDAR\r\n",
+		},
+		{
+			name:  "child elements",
+			input: fmt.Sprintf(`<icalendar xmlns="%s"><vcalendar><properties><a:note xmlns:a="urn:x"><a:b>hi</a:b></a:note></properties></vcalendar></icalendar>`, xcalNs),
+			want:  "BEGIN:VCALENDAR\r\nXML:<note xmlns=\"urn:x\"><b>hi</b></note>\r\nEND:VCALENDAR\r\n",
+		},
+		{
+			name:  "prefixed attributes and children",
+			input: fmt.Sprintf(`<icalendar xmlns="%s"><vcalendar><properties><a:summary xmlns:a="urn:x" xml:lang="nl" a:k="v"><a:text>hi</a:text></a:summary></properties></vcalendar></icalendar>`, xcalNs),
+			want:  "BEGIN:VCALENDAR\r\nXML:<summary xmlns=\"urn:x\" xml:lang=\"nl\" xmlns:ns1=\"urn:x\" ns1:k=\"v\"><text>\r\n hi</text></summary>\r\nEND:VCALENDAR\r\n",
+		},
+	}
+	for _, tc := range cases {
+		if got := readXMimeDir(t, tc.input); got != tc.want {
+			t.Errorf("%s:\ngot  %q\nwant %q", tc.name, got, tc.want)
+		}
 	}
 }
 

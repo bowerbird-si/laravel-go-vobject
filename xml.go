@@ -64,12 +64,13 @@ const (
 	// xmlNamespaceID is the number of the namespace of the `xml` prefix.
 	xmlNamespaceID = 1
 
-	xmlUndeclaredPrefix = "invalid XML: an element or an attribute uses a namespace prefix that is not declared"
-	xmlReservedPrefix   = "invalid XML: a namespace declaration binds a prefix or a namespace name that XML reserves"
-	xmlEmptyNamespace   = "invalid XML: a namespace prefix is declared with an empty namespace name"
-	xmlClosedBy         = "invalid XML: element <%s> closed by </%s>"
-	xmlUnexpectedEnd    = "invalid XML: unexpected end element </%s>"
-	xmlUnclosed         = "invalid XML: unexpected end of input inside an element"
+	xmlUndeclaredPrefix   = "invalid XML: an element or an attribute uses a namespace prefix that is not declared"
+	xmlReservedPrefix     = "invalid XML: a namespace declaration binds a prefix or a namespace name that XML reserves"
+	xmlEmptyNamespace     = "invalid XML: a namespace prefix is declared with an empty namespace name"
+	xmlDuplicateAttribute = "invalid XML: an element has the same attribute more than once"
+	xmlClosedBy           = "invalid XML: element <%s> closed by </%s>"
+	xmlUnexpectedEnd      = "invalid XML: unexpected end element </%s>"
+	xmlUnclosed           = "invalid XML: unexpected end of input inside an element"
 )
 
 // xmlBinding is a prefix and the number of the namespace a declaration bound it to.
@@ -351,21 +352,38 @@ func parseSafeXMLTree(raw []byte, limits Limits) (*xmlNode, error) {
 	return root, nil
 }
 
+type xmlAttrKey struct {
+	ns    int
+	local string
+}
+
 // startXMLNode reads a start tag: the namespaces its declarations bind, the namespace of the
 // element and of its attributes. The declarations of the element are in scope over its whole
 // start tag, so its name and its attributes may use a prefix that the tag declares.
 func startXMLNode(namespaces *xmlNamespaces, t xml.StartElement) (*xmlNode, error) {
 	namespaces.startElement()
+	var seenDecls map[string]struct{}
 	for _, a := range t.Attr {
+		var prefix string
 		switch {
 		case a.Name.Space == "xmlns":
-			if err := namespaces.declare(a.Name.Local, a.Value); err != nil {
-				return nil, err
-			}
+			prefix = a.Name.Local
 		case a.Name.Space == "" && a.Name.Local == "xmlns":
-			if err := namespaces.declare("", a.Value); err != nil {
-				return nil, err
+			prefix = ""
+		default:
+			continue
+		}
+		if len(t.Attr) > 1 {
+			if seenDecls == nil {
+				seenDecls = make(map[string]struct{})
 			}
+			if _, dup := seenDecls[prefix]; dup {
+				return nil, fmt.Errorf("%w: %s", ErrParse, xmlDuplicateAttribute)
+			}
+			seenDecls[prefix] = struct{}{}
+		}
+		if err := namespaces.declare(prefix, a.Value); err != nil {
+			return nil, err
 		}
 	}
 	elementNS, err := namespaces.namespaceOf(t.Name.Space)
@@ -377,6 +395,7 @@ func startXMLNode(namespaces *xmlNamespaces, t xml.StartElement) (*xmlNode, erro
 		ns:   elementNS,
 	}
 	node.attrs = make([]xmlAttr, 0, len(t.Attr))
+	var seenAttrs map[xmlAttrKey]struct{}
 	for _, a := range t.Attr {
 		attr := xmlAttr{name: a.Name, value: a.Value}
 		if a.Name.Space == "xmlns" || (a.Name.Space == "" && a.Name.Local == "xmlns") {
@@ -392,6 +411,16 @@ func startXMLNode(namespaces *xmlNamespaces, t xml.StartElement) (*xmlNode, erro
 			}
 			attr.name.Space = namespaces.name(attrNS)
 			attr.ns = attrNS
+		}
+		if len(t.Attr) > 1 {
+			if seenAttrs == nil {
+				seenAttrs = make(map[xmlAttrKey]struct{}, len(t.Attr))
+			}
+			key := xmlAttrKey{ns: attr.ns, local: attr.name.Local}
+			if _, dup := seenAttrs[key]; dup {
+				return nil, fmt.Errorf("%w: %s", ErrParse, xmlDuplicateAttribute)
+			}
+			seenAttrs[key] = struct{}{}
 		}
 		node.attrs = append(node.attrs, attr)
 	}
