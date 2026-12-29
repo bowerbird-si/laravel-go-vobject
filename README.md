@@ -1,7 +1,7 @@
 # laravel-go-vobject
 
 <!-- kit:badges -->
-[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-go-vobject/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-go-vobject/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![Go reference](https://img.shields.io/badge/pkg.go.dev-reference-blue?style=flat&logo=go)](https://pkg.go.dev/github.com/bowerbird-si/laravel-go-vobject) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](https://oss.bowerbird.si/go-vobject/) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20100%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![Go 1.27](https://img.shields.io/badge/Go-1.27-blue?style=flat&logo=go)](#compatibility) [![Licence: MIT AND BSD-3-Clause AND Unicode-DFS-2016](https://img.shields.io/badge/licence-MIT%20AND%20BSD--3--Clause%20AND%20Unicode--DFS--2016-blue?style=flat)](#status-and-licence)
+[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-go-vobject/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-go-vobject/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![Go reference](https://img.shields.io/badge/pkg.go.dev-reference-blue?style=flat&logo=go)](https://pkg.go.dev/github.com/bowerbird-si/laravel-go-vobject) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](https://oss.bowerbird.si/go-vobject/) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20100%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![Go 1.27](https://img.shields.io/badge/Go-1.27-blue?style=flat&logo=go)](#compatibility) [![Licence: MIT AND BSD-3-Clause AND Unicode-DFS-2016](https://img.shields.io/badge/licence-MIT%20AND%20BSD--3--Clause%20AND%20Unicode--DFS--2016-blue?style=flat)](#status-and-licence) [![Discord](https://img.shields.io/badge/community-Discord-5865F2?style=flat&logo=discord)](https://bowerbird.si/community)
 <!-- /kit:badges -->
 
 Go port of [`sabre/vobject`](https://github.com/sabre-io/vobject): parse, validate, repair, convert, and serialize iCalendar, vCard, jCal, jCard, xCal, and xCard documents.
@@ -98,7 +98,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-vobject/blob/main/doc
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-48 tests · 100 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
+60 tests · 100 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
@@ -123,7 +123,7 @@ Original Go code and the Laravel for Go adapter are licensed under the [MIT lice
 Maintenance status: active.
 
 <!-- kit:licence -->
-Licence: `MIT AND BSD-3-Clause AND Unicode-DFS-2016`. The [MIT licence](LICENSE) covers the code. See [NOTICE](NOTICE) and [LICENSES/](LICENSES/) for bundled data.
+Licence: `MIT AND BSD-3-Clause AND Unicode-DFS-2016`. See the [MIT licence](LICENSE). See [NOTICE](NOTICE) and [LICENSES/](LICENSES/) for third-party licences.
 <!-- /kit:licence -->
 
 Community package, not affiliated with Laravel.
