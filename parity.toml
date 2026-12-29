@@ -12,8 +12,8 @@ url = "https://github.com/sabre-io/vobject"
 [fixtures]
 # The fixtures come from their owner, the Rust port of sabre/vobject.
 # `scripts/kit parity sync` copies them into `path`; ability ids are shared.
-count = 100
-source = "github.com/bowerbird-si/laravel-rust-vobject@7a2a05a8c80cb439f10e6b4e307652fa79d47a7e:conformance"
+count = 105
+source = "github.com/bowerbird-si/laravel-rust-vobject@016e5b22d884b3ede74b172a7f2104041bb5efbe:conformance"
 path = "testdata/conformance"
 
 [parity]
@@ -150,8 +150,13 @@ core = true
 tests = [
   "testdata/conformance/cases/xcal_xcard.json#xcal-read-and-roundtrip",
   "testdata/conformance/cases/xcal_xcard.json#xcard-read-group-and-foreign-xml",
+  "testdata/conformance/cases/xcal_xcard.json#xcal-read-char-references",
+  "testdata/conformance/cases/xcal_xcard.json#xcard-read-char-references",
   "testdata/conformance/cases/xcal_xcard.json#xcal-read-error-unsupported-ns",
   "testdata/conformance/cases/xcal_xcard.json#xcal-read-error-malformed",
+  "testdata/conformance/cases/xcal_xcard.json#xcal-read-error-dup-attr",
+  "testdata/conformance/cases/xcal_xcard.json#xcal-read-error-dup-xmlns-prefix",
+  "testdata/conformance/cases/xcal_xcard.json#xcal-read-error-dup-ns-attr",
   "gate_regression_test.go::TestCrossFormatInjectionAndXMLHardening",
 ]
 
@@ -442,3 +447,24 @@ upstream = "Settings static globals ($minDate, $maxDate, $maxRecurrences) and Ti
 status = "diverged"
 core = false
 reason = "Global mutable static state is replaced by immutable DefaultMinDate()/DefaultMaxDate() helpers and explicit per-call Option values (WithLimits, WithDefaultLocation, WithClock) so concurrent callers remain isolated and safe by default."
+
+[[ability]]
+id = "reader.stream_and_predecoded"
+upstream = "Reader PHP stream resources, pre-decoded JSON array input, and $options flags on readJson/readXML"
+status = "diverged"
+core = false
+reason = "Go Reader accepts bounded in-memory byte slices ([]byte), strings, and io.Reader inputs with explicit Option limits rather than PHP stream resources or pre-decoded associative arrays."
+
+[[ability]]
+id = "reader.xml_foreign_prefixed_attributes"
+upstream = "Parser\\XML foreign-namespace XML property prefixed attributes"
+status = "diverged"
+core = false
+reason = "When an xCal or xCard XML property carries prefixed attributes, the port writes valid XML attributes (keeping xml:* and declaring generated ns1/ns2 prefixes for other namespaces) matching laravel-rust-vobject, instead of Clark-notation attribute names."
+
+[[ability]]
+id = "reader.xml_foreign_children"
+upstream = "Parser\\XML foreign-namespace XML property child elements"
+status = "diverged"
+core = false
+reason = "When an xCal or xCard XML property contains child elements, the port preserves the child XML elements and mixed text within the configured byte limits (matching laravel-rust-vobject), instead of converting child elements to the literal string Array."

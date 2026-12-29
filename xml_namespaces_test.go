@@ -1,8 +1,11 @@
 package vobject_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -286,30 +289,26 @@ func TestDuplicateAttributesOnAnElementAreRefused(t *testing.T) {
 }
 
 func TestForeignXMLPropertiesMatchSharedCases(t *testing.T) {
-	cases := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{
-			name:  "prefixed attributes",
-			input: fmt.Sprintf(`<icalendar xmlns="%s"><vcalendar><properties><a:note xmlns:a="urn:x" xml:lang="en" a:k="v">hi</a:note></properties></vcalendar></icalendar>`, xcalNs),
-			want:  "BEGIN:VCALENDAR\r\nXML:<note xmlns=\"urn:x\" xml:lang=\"en\" xmlns:ns1=\"urn:x\" ns1:k=\"v\">hi</note>\r\nEND:VCALENDAR\r\n",
-		},
-		{
-			name:  "child elements",
-			input: fmt.Sprintf(`<icalendar xmlns="%s"><vcalendar><properties><a:note xmlns:a="urn:x"><a:b>hi</a:b></a:note></properties></vcalendar></icalendar>`, xcalNs),
-			want:  "BEGIN:VCALENDAR\r\nXML:<note xmlns=\"urn:x\"><b>hi</b></note>\r\nEND:VCALENDAR\r\n",
-		},
-		{
-			name:  "prefixed attributes and children",
-			input: fmt.Sprintf(`<icalendar xmlns="%s"><vcalendar><properties><a:summary xmlns:a="urn:x" xml:lang="nl" a:k="v"><a:text>hi</a:text></a:summary></properties></vcalendar></icalendar>`, xcalNs),
-			want:  "BEGIN:VCALENDAR\r\nXML:<summary xmlns=\"urn:x\" xml:lang=\"nl\" xmlns:ns1=\"urn:x\" ns1:k=\"v\"><text>\r\n hi</text></summary>\r\nEND:VCALENDAR\r\n",
-		},
+	raw, err := os.ReadFile(filepath.Join("testdata", "conformance", "xml_properties.json"))
+	if err != nil {
+		t.Fatalf("read shared xml_properties.json: %v", err)
 	}
-	for _, tc := range cases {
-		if got := readXMimeDir(t, tc.input); got != tc.want {
-			t.Errorf("%s:\ngot  %q\nwant %q", tc.name, got, tc.want)
+	var doc struct {
+		Cases []struct {
+			ID         string `json:"id"`
+			Input      string `json:"input"`
+			Serialized string `json:"serialized"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("parse shared xml_properties.json: %v", err)
+	}
+	if len(doc.Cases) == 0 {
+		t.Fatal("shared xml_properties.json has no cases")
+	}
+	for _, tc := range doc.Cases {
+		if got := readXMimeDir(t, tc.Input); got != tc.Serialized {
+			t.Errorf("%s:\ngot  %q\nwant %q", tc.ID, got, tc.Serialized)
 		}
 	}
 }
